@@ -1,0 +1,172 @@
+﻿package io.github.andyruban.mongo
+
+import io.github.andyruban.helpers.sanitizeElementName
+import io.github.andyruban.helpers.toBsonValue
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import org.apache.logging.log4j.core.LogEvent
+import org.apache.logging.log4j.message.MapMessage
+import org.apache.logging.log4j.message.MultiformatMessage
+import org.apache.logging.log4j.message.ObjectMessage
+import org.apache.logging.log4j.message.StructuredDataMessage
+import org.apache.logging.log4j.status.StatusLogger
+import org.bson.*
+import org.bson.codecs.pojo.annotations.BsonId
+import org.bson.codecs.pojo.annotations.BsonRepresentation
+import kotlin.collections.iterator
+import kotlin.time.Instant
+
+data class LogEntry(
+    @param:BsonId
+    @param:BsonRepresentation(BsonType.OBJECT_ID)
+    val id: String? = null,
+    val utcTimestamp: LocalDateTime,
+    val level: String,
+    val loggerName: String,
+    val threadName: String,
+    val threadId: Long,
+    val threadPriority: Int,
+    val marker: String?,
+    val source: BsonDocument,
+    val contextMap: BsonDocument,
+    val renderedMessage: String,
+    val properties: BsonDocument,
+    val exception: BsonDocument?
+) {
+    companion object {
+        private val statusLogger = StatusLogger.getLogger()
+
+        // Lazy default avoids eager allocations on the success path
+        private inline fun <reified T> safeOr(default: () -> T, block: () -> T): T =
+            try {
+                block()
+            } catch (_: Throwable) {
+                default()
+            }
+
+        private fun Any?.toBsonValueSafe(): BsonValue =
+            try {
+                this.toBsonValue()
+            } catch (t: Throwable) {
+                BsonString("<mapping-error:${t::class.simpleName ?: "Throwable"}>")
+            }
+
+        fun fromLogEvent(event: LogEvent): LogEntry {
+            return try {
+                val ts = safeOr(
+                    default = { Instant.fromEpochMilliseconds(event.timeMillis).toLocalDateTime(TimeZone.UTC) }
+                ) {
+                    Instant.fromEpochMilliseconds(event.timeMillis).toLocalDateTime(TimeZone.UTC)
+                }
+
+                val src = safeOr(default = { BsonDocument() }) {
+                    BsonDocument()
+                        .append("className", event.source?.className.toBsonValueSafe())
+                        .append("methodName", event.source?.methodName.toBsonValueSafe())
+                        .append("fileName", event.source?.fileName.toBsonValueSafe())
+                        .append("lineNumber", event.source?.lineNumber.toBsonValueSafe())
+                }
+
+                val ctx = safeOr(default = { BsonDocument() }) {
+                    val data = event.contextData.toMap()
+                    if (data.isEmpty()) BsonDocument() else BsonDocument().also { doc ->
+                        for ((k, v) in data) {
+                            doc.append(k.sanitizeElementName(), v.toBsonValueSafe())
+                        }
+                    }
+                }
+
+                val props = safeOr(default = { BsonDocument() }) {
+                    when (val msg = event.message) {
+                        is StructuredDataMessage -> {
+                            val doc = BsonDocument()
+                            for ((k, v) in msg.data) {
+                                doc.append(k.toString().sanitizeElementName(), v.toBsonValueSafe())
+                            }
+                            doc.append("sd.id", msg.id.toBsonValueSafe())
+                            doc.append("sd.message", msg.format.toBsonValueSafe())
+                            doc.append("sd.type", msg.type.toBsonValueSafe())
+                            doc
+                        }
+
+                        is MapMessage<*, *> -> {
+                            val doc = BsonDocument()
+                            for ((k, v) in msg.data) {
+                                doc.append(k.toString().sanitizeElementName(), v.toBsonValueSafe())
+                            }
+                            doc
+                        }
+
+                        is ObjectMessage -> {
+                            BsonDocument().append("object", msg.parameter.toBsonValueSafe())
+                        }
+
+                        is MultiformatMessage -> {
+                            val json = safeOr(default = { null }) { msg.getFormattedMessage(arrayOf("JSON")) }
+                            if (json.isNullOrBlank()) BsonDocument()
+                            else if (json[0] != '{' && json[0] != '[') BsonDocument()
+                            else safeOr(default = { BsonDocument() }) { BsonDocument.parse(json) }
+                        }
+
+                        else -> {
+                            val params = msg.parameters
+                            if (params != null && params.isNotEmpty()) {
+                                val arr = BsonArray()
+                                for (p in params) arr.add(p.toBsonValueSafe())
+                                BsonDocument().append("args", arr)
+                            } else {
+                                BsonDocument()
+                            }
+                        }
+                    }.takeIf { it.isNotEmpty() } ?: BsonDocument()
+                }
+
+                val exDoc = safeOr(default = { null }) {
+                    event.thrown?.let { t ->
+                        BsonDocument()
+                            .append("exceptionType", t::class.qualifiedName.toBsonValueSafe())
+                            .append("message", (t.message ?: "").toBsonValueSafe())
+                            .append("stackTrace", t.stackTraceToString().toBsonValueSafe())
+                    }
+                }
+
+                LogEntry(
+                    utcTimestamp = ts,
+                    level = event.level.name(),
+                    loggerName = event.loggerName,
+                    threadName = event.threadName,
+                    threadId = event.threadId,
+                    threadPriority = event.threadPriority,
+                    marker = event.marker?.name,
+                    source = src,
+                    contextMap = ctx,
+                    renderedMessage = event.message.formattedMessage,
+                    properties = props,
+                    exception = exDoc
+                )
+            } catch (t: Throwable) {
+                // Contain failures and keep the worker alive
+                statusLogger.error("MongoDbAppender mapping error", t)
+                val ts = Instant.fromEpochMilliseconds(event.timeMillis).toLocalDateTime(TimeZone.UTC)
+                LogEntry(
+                    utcTimestamp = ts,
+                    level = event.level.name(),
+                    loggerName = event.loggerName,
+                    threadName = event.threadName,
+                    threadId = event.threadId,
+                    threadPriority = event.threadPriority,
+                    marker = event.marker?.name,
+                    source = BsonDocument(),
+                    contextMap = BsonDocument(),
+                    renderedMessage = safeOr(default = { "<format-error>" }) { event.message.formattedMessage },
+                    properties = BsonDocument().append(
+                        "mappingError",
+                        BsonString(t::class.qualifiedName ?: "Throwable")
+                    ),
+                    exception = null
+                )
+            }
+        }
+    }
+}
