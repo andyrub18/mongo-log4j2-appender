@@ -55,9 +55,9 @@ data class LogEntry(
         fun fromLogEvent(event: LogEvent): LogEntry {
             return try {
                 val ts = safeOr(
-                    default = { Clock.System.now().toLocalDateTime(TimeZone.UTC).toBsonValueSafe() as BsonDateTime }
+                    default = { Clock.System.now().toBsonValueSafe() as BsonDateTime }
                 ) {
-                    Instant.fromEpochMilliseconds(event.timeMillis).toLocalDateTime(TimeZone.UTC).toBsonValueSafe() as BsonDateTime
+                    Instant.fromEpochMilliseconds(event.timeMillis).toBsonValueSafe() as BsonDateTime
                 }
 
                 val src = safeOr(default = { BsonDocument() }) {
