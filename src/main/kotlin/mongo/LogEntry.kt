@@ -2,7 +2,6 @@
 
 import io.github.andyruban.helpers.sanitizeElementName
 import io.github.andyruban.helpers.toBsonValue
-import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.apache.logging.log4j.core.LogEvent
@@ -15,13 +14,14 @@ import org.bson.*
 import org.bson.codecs.pojo.annotations.BsonId
 import org.bson.codecs.pojo.annotations.BsonRepresentation
 import kotlin.collections.iterator
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 data class LogEntry(
     @param:BsonId
     @param:BsonRepresentation(BsonType.OBJECT_ID)
     val id: String? = null,
-    val utcTimestamp: LocalDateTime,
+    val utcTimestamp: BsonDateTime,
     val level: String,
     val loggerName: String,
     val threadName: String,
@@ -55,9 +55,9 @@ data class LogEntry(
         fun fromLogEvent(event: LogEvent): LogEntry {
             return try {
                 val ts = safeOr(
-                    default = { Instant.fromEpochMilliseconds(event.timeMillis).toLocalDateTime(TimeZone.UTC) }
+                    default = { Clock.System.now().toLocalDateTime(TimeZone.UTC).toBsonValueSafe() as BsonDateTime }
                 ) {
-                    Instant.fromEpochMilliseconds(event.timeMillis).toLocalDateTime(TimeZone.UTC)
+                    Instant.fromEpochMilliseconds(event.timeMillis).toLocalDateTime(TimeZone.UTC).toBsonValueSafe() as BsonDateTime
                 }
 
                 val src = safeOr(default = { BsonDocument() }) {
@@ -148,7 +148,7 @@ data class LogEntry(
             } catch (t: Throwable) {
                 // Contain failures and keep the worker alive
                 statusLogger.error("MongoDbAppender mapping error", t)
-                val ts = Instant.fromEpochMilliseconds(event.timeMillis).toLocalDateTime(TimeZone.UTC)
+                val ts = Instant.fromEpochMilliseconds(event.timeMillis).toLocalDateTime(TimeZone.UTC).toBsonValueSafe() as BsonDateTime
                 LogEntry(
                     utcTimestamp = ts,
                     level = event.level.name(),
