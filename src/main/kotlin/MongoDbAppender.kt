@@ -18,17 +18,14 @@ import io.github.andyruban.mongo.WRITE_CONCERN
 import io.github.andyruban.helpers.verifyCollectionExists
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.onTimeout
-import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import org.apache.logging.log4j.core.Appender
 import org.apache.logging.log4j.core.Core
 import org.apache.logging.log4j.core.Filter
@@ -40,6 +37,7 @@ import org.apache.logging.log4j.core.config.plugins.PluginElement
 import org.apache.logging.log4j.core.config.plugins.PluginFactory
 import org.bson.codecs.configuration.CodecRegistries
 import org.bson.codecs.pojo.PojoCodecProvider
+import java.util.HashSet
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.random.Random
@@ -64,7 +62,7 @@ class MongoDbAppender(
     private lateinit var client: MongoClient
     private lateinit var database: MongoDatabase
     private lateinit var scope: CoroutineScope
-    private lateinit var channel: Channel<LogEvent>
+    private lateinit var channel: Channel<LogEntry>
     private var worker: Job? = null
 
     private val dropped = AtomicLong(0)
@@ -105,9 +103,19 @@ class MongoDbAppender(
 
     override fun append(event: LogEvent?) {
         if (event == null) return
-        val immutable = event.toImmutable()
-        if (!this::channel.isInitialized) return
-        val result = channel.trySend(immutable)
+        if(!this::channel.isInitialized) return
+
+        val entry = try {
+            LogEntry.fromLogEvent(event)
+        } catch (t: Throwable) {
+            System.err.println(
+                "MongoDbAppender mapping error (dropping event): ${t.message}\n${t.stackTraceToString()}"
+            )
+            dropped.incrementAndGet()
+            return
+        }
+
+        val result = channel.trySend(entry)
         if (!result.isSuccess) dropped.incrementAndGet()
     }
 
@@ -132,7 +140,6 @@ class MongoDbAppender(
         super.stop()
     }
 
-    @OptIn(DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)
     private suspend fun runWorker() {
         var currentCollection = RollingInterval.getCollectionName(baseCollectionName, rollingInterval)
         var currentCol: MongoCollection<LogEntry> = database.getCollection(currentCollection)
@@ -181,26 +188,16 @@ class MongoDbAppender(
 
         while (true) {
             try {
-                var evt: LogEvent? = null
                 val now = System.nanoTime()
                 val waitMs = ((nextFlushDeadline - now) / 1_000_000L).coerceAtLeast(0L)
 
-                select {
-                    channel.onReceiveCatching { r -> evt = r.getOrNull() }
-                    onTimeout(waitMs) { /* tick */ }
+                val result = withTimeoutOrNull(waitMs) {
+                    channel.receiveCatching()
                 }
 
-                if (evt != null) {
-                    val entry = try {
-                        LogEntry.fromLogEvent(evt!!)
-                    } catch (t: Throwable) {
-                        System.err.println(
-                            "MongoDbAppender mapping error (continuing): ${t.message}\n${t.stackTraceToString()}"
-                        )
-                        null
-                    }
-                    if (entry != null) currentBatch.add(entry)
-                }
+                val entry = result?.getOrNull()
+
+                if (entry != null) currentBatch.add(entry)
 
                 val now2 = System.nanoTime()
                 val shouldFlush = currentBatch.size >= batchSize || now2 >= nextFlushDeadline
@@ -224,12 +221,12 @@ class MongoDbAppender(
                         currentCol = database.getCollection(currentCollection)
                     } else if (currentBatch.isNotEmpty()) {
                         flushBatchResilient(currentCol, currentBatch)
-                        currentBatch.clear()
+                        currentBatch = ArrayList(batchSize)
                     }
                     nextFlushDeadline = now2 + flushIntervalNs
                 }
 
-                if (evt == null && channel.isClosedForReceive && currentBatch.isEmpty()) break
+                if (result?.isClosed == true && currentBatch.isEmpty()) break
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {

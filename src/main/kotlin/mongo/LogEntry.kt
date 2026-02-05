@@ -2,8 +2,6 @@
 
 import io.github.andyruban.helpers.sanitizeElementName
 import io.github.andyruban.helpers.toBsonValue
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import org.apache.logging.log4j.core.LogEvent
 import org.apache.logging.log4j.message.MapMessage
 import org.apache.logging.log4j.message.MultiformatMessage
@@ -148,7 +146,7 @@ data class LogEntry(
             } catch (t: Throwable) {
                 // Contain failures and keep the worker alive
                 statusLogger.error("MongoDbAppender mapping error", t)
-                val ts = Instant.fromEpochMilliseconds(event.timeMillis).toLocalDateTime(TimeZone.UTC).toBsonValueSafe() as BsonDateTime
+                val ts = Instant.fromEpochMilliseconds(event.timeMillis).toBsonValueSafe() as BsonDateTime
                 LogEntry(
                     utcTimestamp = ts,
                     level = event.level.name(),
