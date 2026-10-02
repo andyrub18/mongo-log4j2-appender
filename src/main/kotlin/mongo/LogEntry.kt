@@ -132,10 +132,15 @@ internal data class LogEntry(
 
                         else -> {
                             // A trailing exception (log.error("x {}", id, e)) stays in the parameters even though
-                            // Log4j treats it as the event's exception; it is stored once, under exception
+                            // Log4j treats it as the event's exception; it is stored once, under exception.
+                            // Matched by class and message, not identity: a rewrite policy may hand over a separate
+                            // copy in each place (a redacting one copies the exception to mask its message).
+                            val thrown = msg.throwable
                             val params = msg.parameters?.let { p ->
-                                if (p.isNotEmpty() && msg.throwable != null && p.last() === msg.throwable) p.copyOf(p.size - 1)
-                                else p
+                                val last = p.lastOrNull()
+                                val sameException = thrown != null && (last === thrown ||
+                                        (last is Throwable && last.javaClass == thrown.javaClass && last.message == thrown.message))
+                                if (sameException) p.copyOf(p.size - 1) else p
                             }
                             if (params != null && params.isNotEmpty()) {
                                 val arr = BsonArray()

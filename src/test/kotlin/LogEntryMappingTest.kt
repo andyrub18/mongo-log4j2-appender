@@ -5,6 +5,7 @@ import io.github.andyruban.helpers.MAX_NESTING_DEPTH
 import io.github.andyruban.mongo.LogEntry
 import org.apache.logging.log4j.Level
 import org.apache.logging.log4j.core.impl.Log4jLogEvent
+import org.apache.logging.log4j.message.Message
 import org.apache.logging.log4j.message.ObjectMessage
 import org.apache.logging.log4j.message.ParameterizedMessage
 import org.apache.logging.log4j.message.StringMapMessage
@@ -62,6 +63,33 @@ class LogEntryMappingTest {
         val entry = LogEntry.fromLogEvent(logEvent(message))
 
         assertEquals(BsonArray(listOf(BsonInt32(42))), entry.properties["args"])
+    }
+
+    @Test
+    fun `a trailing exception copied by a rewrite policy is not repeated in the parameters`() {
+        // What a redacting RewritePolicy produces: the parameters and the event each hold their own masked copy
+        fun maskedCopy() = IllegalStateException("card 411111******1111 declined")
+        val rewritten = object : Message {
+            override fun getFormattedMessage() = "payment 42 failed"
+            override fun getParameters(): Array<Any?> = arrayOf(42, maskedCopy())
+            override fun getThrowable(): Throwable = maskedCopy()
+        }
+
+        val entry = LogEntry.fromLogEvent(logEvent(rewritten))
+
+        assertEquals(BsonArray(listOf(BsonInt32(42))), entry.properties["args"])
+    }
+
+    @Test
+    fun `an exception used by a placeholder stays in the parameters`() {
+        val cause = IllegalArgumentException("bad input")
+        // log.error("rejected: {}", cause, e) -- the placeholder consumes cause, e is the event's exception
+        val message = ParameterizedMessage("rejected: {}", cause, IllegalStateException("request failed"))
+
+        val args = LogEntry.fromLogEvent(logEvent(message)).properties.getArray("args")
+
+        assertEquals(1, args.size)
+        assertEquals("bad input", args[0].asDocument().getString("message").value)
     }
 
     @Test
