@@ -1,0 +1,291 @@
+# Mongo Log4j2 Appender
+
+A Log4j 2 appender that writes log events to MongoDB as structured documents you can query.
+Objects you log become nested documents, dates become BSON dates, and each collection is indexed
+for time-range queries. Events are batched and written by a background worker, so logging calls
+never wait on the database.
+
+```kotlin
+log.info("order placed {}", order)
+```
+
+```js
+db.app_logs_202610.find({ "properties.args.customer.name": "alice" })
+```
+
+## Requirements
+
+- Java 21 or later
+- Log4j 2 (`log4j-core`, provided by your application; built against 2.26.1)
+- MongoDB (tested against MongoDB 8)
+
+The MongoDB Kotlin driver, kotlinx-coroutines and kotlin-reflect come in as dependencies.
+
+## Installation
+
+Gradle:
+
+```kotlin
+repositories {
+    mavenLocal()     // until the library is published to Maven Central
+    mavenCentral()
+}
+
+dependencies {
+    implementation("io.github.andyruban:mongo-log4j2-appender:0.2.0")
+}
+```
+
+Maven:
+
+```xml
+<dependency>
+  <groupId>io.github.andyruban</groupId>
+  <artifactId>mongo-log4j2-appender</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## Quick start
+
+`log4j2.xml`:
+
+```xml
+<Configuration status="warn">
+  <Properties>
+    <Property name="MONGO_URI">mongodb://localhost:27017</Property>
+  </Properties>
+  <Appenders>
+    <MongoDbAppender name="MongoDb"
+                     connectionString="${MONGO_URI}"
+                     database="logs"
+                     collection="app_logs"
+                     rollingInterval="Month"
+                     timeZone="America/Port-au-Prince"
+                     excludeFields="password,*token,*secret"
+                     indexedFields="level,loggerName"/>
+  </Appenders>
+  <Loggers>
+    <Root level="info">
+      <AppenderRef ref="MongoDb"/>
+    </Root>
+  </Loggers>
+</Configuration>
+```
+
+Create one logger per class, so `loggerName` holds the class name:
+
+```kotlin
+class OrderService {
+    private val log = LogManager.getLogger()   // loggerName = "com.example.orders.OrderService"
+
+    fun place(order: Order) {
+        log.info("order placed {}", order)     // order is stored as a nested document
+    }
+}
+```
+
+In Java: `private static final Logger log = LogManager.getLogger();`
+
+## Configuration
+
+Every option is an attribute of the `<MongoDbAppender>` element. `${...}` property substitution works
+as usual. A `<Property>` element nested *inside* the appender is ignored.
+
+| Attribute | Default | Description |
+|---|---|---|
+| `name` | *required* | Appender name. |
+| `connectionString` | *required* | MongoDB connection string. Hidden from Log4j's debug output. |
+| `database` | *required* | Database name. |
+| `collection` | `logs` | Base collection name; a date suffix is added (see [Collections](#collections-and-indexes)). |
+| `rollingInterval` | `Day` | `Year`, `Month`, `Day`, `Hour` or `Minute` (case-sensitive). An unknown value means `Day`. |
+| `timeZone` | `UTC` | IANA zone used for the collection date suffix, e.g. `America/Port-au-Prince`. An unknown zone falls back to UTC with a status error. Timestamps inside documents are always UTC. |
+| `batchSize` | `500` | Events per insert. Minimum 1. |
+| `flushIntervalMs` | `2000` | Maximum time an event waits before its batch is written. Minimum 1. |
+| `maxQueueSize` | `8192` | Events held in memory while waiting to be written. When full, the oldest event is dropped. Minimum 256. |
+| `writeConcern` | `W1` | `W1` (or `ACKNOWLEDGED`), `W2`, `W3`, `MAJORITY`, `W0` (or `UNACKNOWLEDGED`), case-insensitive. With `W0` the server reports no errors, so documents it rejects are lost silently. |
+| `shutdownTimeoutMs` | `10000` | How long shutdown waits for queued events to be written before discarding them. `0` means don't wait. |
+| `serializeObjects` | `true` | Store logged objects as nested documents of their public properties. `false` stores their `toString()`. |
+| `excludeFields` | *(none)* | Comma-separated field names left out of stored documents at any depth. Case-insensitive; `*` matches any characters, so `*token` also drops `apiToken`. |
+| `includeLocation` | `false` | Store the caller's class, method, file and line under `source`. Costly, see [Performance](#performance). |
+| `indexedFields` | *(none)* | Comma-separated fields to index, each paired with `utcTimestamp`. Nested paths work, e.g. `properties.args.customer.name`. |
+
+A `<Filter>` element can be nested inside the appender, as with any Log4j appender.
+
+## Stored documents
+
+For example, `log.info("order placed {}", order)` with a `requestId` in the ThreadContext and
+`excludeFields="password"` stores:
+
+```json
+{
+  "_id": { "$oid": "6ac00d681b380fb93fa71406" },
+  "utcTimestamp": { "$date": "2026-10-02T20:00:39.943Z" },
+  "level": "INFO",
+  "loggerName": "com.example.orders.OrderService",
+  "threadName": "http-nio-8080-exec-3",
+  "threadId": 41,
+  "threadPriority": 5,
+  "contextMap": { "requestId": "7f3c2a" },
+  "renderedMessage": "order placed Order(id=42, customer=Customer(name=alice, password=s3cret), items=[A1, B2], placedAt=2026-10-02T14:30:00Z)",
+  "properties": {
+    "args": [
+      {
+        "customer": { "name": "alice" },
+        "id": 42,
+        "items": ["A1", "B2"],
+        "placedAt": { "$date": "2026-10-02T14:30:00Z" }
+      }
+    ]
+  }
+}
+```
+
+`log.error("payment failed for order {}", 42, e)` adds an `exception` field, and the exception is
+not repeated in `args`:
+
+```json
+"renderedMessage": "payment failed for order 42",
+"properties": { "args": [42] },
+"exception": {
+  "exceptionType": "java.lang.IllegalStateException",
+  "message": "card declined",
+  "stackTrace": "java.lang.IllegalStateException: card declined\n\tat ..."
+}
+```
+
+Fields that would be empty are left out: `marker` appears only when the event has one, `exception`
+only when one was logged, and `source` only with `includeLocation="true"`.
+
+### What goes in `properties`
+
+| Message | `properties` |
+|---|---|
+| `log.info("text {} {}", a, b)` | `args: [a, b]` |
+| `ObjectMessage(obj)` | `object: obj` |
+| `MapMessage` / `StringMapMessage` | the map's entries |
+| `StructuredDataMessage` | the map's entries, plus `sd: { id, message, type }` |
+| A message that renders as a JSON object | the parsed JSON |
+| Plain text | `{}` |
+
+### How values are stored
+
+| Value | Stored as |
+|---|---|
+| `String`, `Boolean`, numbers (`Byte`, `Short`, `Int`, `Long`, `Float`, `Double`, unsigned types) | the matching BSON type |
+| `BigDecimal`, `BigInteger` | `Decimal128` |
+| `java.time.Instant`, `ZonedDateTime`, `OffsetDateTime`, `java.util.Date`, `Calendar`, `kotlin.time.Instant` | BSON date (millisecond precision) |
+| `LocalDateTime` (java.time and kotlinx) | BSON date, read as UTC |
+| `LocalDate`, `LocalTime` | ISO-8601 string, e.g. `"2026-10-02"` |
+| Enums | their name |
+| `UUID`, `ObjectId`, `ByteArray` | binary UUID, ObjectId, binary |
+| Maps, collections, arrays | sub-documents and arrays |
+| BSON values | as-is |
+| Any other object | a sub-document of its public properties (or `toString()` with `serializeObjects="false"`) |
+
+Nesting stops at 8 levels; deeper values are stored as their `toString()`. This also cuts off
+cyclic object graphs. Dots and `$` in field names are replaced with `-` and `_`.
+
+### Sensitive data
+
+`excludeFields` keeps matching fields out of `properties` and `contextMap`, and an excluded property's
+getter is never called. It does **not** change `renderedMessage`. That is Log4j's formatted text, built
+with `toString()`, exactly as your console or file appenders print it. A Kotlin data class's default
+`toString()` prints every field, so override `toString()` on classes that hold secrets.
+
+## Collections and indexes
+
+Events go to `{collection}_{suffix}`, where the suffix is the current date in `timeZone`:
+
+| `rollingInterval` | Example collection |
+|---|---|
+| `Year` | `app_logs_2026` |
+| `Month` | `app_logs_202610` |
+| `Day` | `app_logs_20261002` |
+| `Hour` | `app_logs_2026100214` |
+| `Minute` | `app_logs_202610021430` |
+
+Every collection the appender writes to gets an index on `{ utcTimestamp: -1 }`, plus
+`{ <field>: 1, utcTimestamp: -1 }` for each entry in `indexedFields`. Indexes are built in the
+background: indexing a large existing collection never stops events from being written, and on a new
+collection it is instant. Each extra index makes inserts a little slower, so only index fields you
+filter on.
+
+### Example queries
+
+```js
+// Errors in the last hour, newest first
+db.app_logs_202610.find({ level: "ERROR", utcTimestamp: { $gte: new Date(Date.now() - 60 * 60 * 1000) } })
+                  .sort({ utcTimestamp: -1 })
+
+// Everything logged by one class
+db.app_logs_202610.find({ loggerName: "com.example.orders.OrderService" })
+
+// A field of a logged object
+db.app_logs_202610.find({ "properties.args.customer.name": "alice" })
+
+// A date-range query on a logged java.time.Instant
+db.app_logs_202610.find({ "properties.args.placedAt": { $gte: ISODate("2026-10-02") } })
+
+// All log lines of one request
+db.app_logs_202610.find({ "contextMap.requestId": "7f3c2a" })
+```
+
+## Delivery and failures
+
+- **On the logging thread**, the event is converted to a document and put in a bounded in-memory
+  queue. Nothing waits on MongoDB.
+- **A background worker** writes batches when `batchSize` is reached or `flushIntervalMs` passes.
+- **When the queue is full**, the oldest events are dropped.
+- **Network errors, MongoDB being unreachable and replica-set elections** are retried up to 5 times
+  with increasing delays. Each event carries its own `_id`, so a retried batch never stores
+  duplicates.
+- **Errors that would fail every time** (a rejected command, a document the driver cannot encode)
+  drop the batch at once. Documents the server rejects one by one, for example by a schema validator,
+  are dropped individually and the rest of the batch is kept.
+- **On shutdown**, the appender writes what is still queued, waiting up to `shutdownTimeoutMs`, then
+  closes its MongoDB connection. Configuration reloads do the same for the old appender.
+
+The appender reports problems through Log4j's status logger. Lost events are reported at `ERROR`,
+which Log4j shows by default. Retries and other recovered problems are reported at `WARN`; use
+`<Configuration status="warn">` to see them. In code, `MongoDbAppender.droppedEventCount` gives the
+total number of events lost so far.
+
+## Performance
+
+The appender does its MongoDB work on a background thread. What remains on your logging thread is
+converting the event to a document, measured at about 0.8 µs per call for a small object.
+
+Caller location is the expensive part of logging. With `includeLocation="true"`, Log4j walks the call
+stack on every log call to find the caller's method and line; in measurement this made each call about
+10× slower (8.5 µs instead of 0.8 µs). That's why it is off by default; the class is already in
+`loggerName`. The same cost applies to `%C`, `%M`, `%L`, `%F` and `%l` in a `PatternLayout` of any of
+your other appenders, whereas `%c` (the logger name) is free.
+
+## Building
+
+```sh
+./gradlew test                # needs Docker for the MongoDB container tests (skipped without it)
+./gradlew publishToMavenLocal
+```
+
+Publishing to Maven Central needs these entries in `~/.gradle/gradle.properties`:
+`mavenCentralUsername`, `mavenCentralPassword` (a Central Portal token), `signingInMemoryKey` and
+`signingInMemoryKeyPassword` (an ASCII-armored GPG key). Then run `./gradlew publishToMavenCentral`
+and release the deployment in the Central Portal.
+
+## Upgrading from 0.1.x
+
+- `writeConcern` defaults to `W1`.
+- Defaults now apply to every attribute you leave out. In 0.1.x a missing `collection` stopped the
+  appender from starting, and a missing `batchSize` wrote one event per insert.
+- Collections are named in UTC unless you set `timeZone` (0.1.x used `America/Port-au-Prince`).
+- `source` is no longer stored unless you set `includeLocation="true"`.
+- `StructuredDataMessage` metadata moved from `sd.id`, `sd.message`, `sd.type` to `sd: { id, message, type }`.
+- `java.time` and `java.util.Date` values are stored as BSON dates instead of strings.
+- A trailing exception is no longer repeated in `properties.args`.
+- `MongoDbAppender.create(...)` is replaced by `MongoDbAppender.newBuilder()`.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](https://www.apache.org/licenses/LICENSE-2.0).
