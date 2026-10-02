@@ -73,7 +73,7 @@ import org.apache.logging.log4j.core.util.Builder as Log4jBuilder
     category = Core.CATEGORY_NAME,
     elementType = Appender.ELEMENT_TYPE
 )
-class MongoDbAppender(
+public class MongoDbAppender internal constructor(
     name: String,
     filter: Filter?,
     private val connectionString: String,
@@ -105,7 +105,7 @@ class MongoDbAppender(
      * Events that never reached MongoDB: queue overflow, documents the server rejected, inserts that failed
      * every retry, or a shutdown timeout.
      */
-    val droppedEventCount: Long get() = dropped.get()
+    public val droppedEventCount: Long get() = dropped.get()
 
 
     override fun start() {
@@ -358,54 +358,54 @@ class MongoDbAppender(
      * so the initializers below are the real defaults (a @PluginFactory with Kotlin default arguments
      * receives 0/null for missing attributes instead).
      */
-    class Builder : Log4jBuilder<MongoDbAppender> {
+    public class Builder : Log4jBuilder<MongoDbAppender> {
         @field:PluginBuilderAttribute
         @field:Required(message = "No name provided for MongoDbAppender")
         @JvmField
-        var name: String? = null
+        public var name: String? = null
 
         @field:PluginBuilderAttribute(sensitive = true)
         @field:Required(message = "No connectionString provided for MongoDbAppender")
         @JvmField
-        var connectionString: String? = null
+        public var connectionString: String? = null
 
         @field:PluginBuilderAttribute
         @field:Required(message = "No database provided for MongoDbAppender")
         @JvmField
-        var database: String? = null
+        public var database: String? = null
 
         @field:PluginBuilderAttribute
         @JvmField
-        var collection: String = DEFAULT_COLLECTION_NAME
+        public var collection: String = DEFAULT_COLLECTION_NAME
 
         @field:PluginBuilderAttribute
         @JvmField
-        var rollingInterval: String = ROLLING_INTERVAL
+        public var rollingInterval: String = ROLLING_INTERVAL
 
         @field:PluginBuilderAttribute
         @JvmField
-        var batchSize: Int = BATCH_SIZE
+        public var batchSize: Int = BATCH_SIZE
 
         @field:PluginBuilderAttribute
         @JvmField
-        var flushIntervalMs: Long = FLUSH_INTERVAL_MS
+        public var flushIntervalMs: Long = FLUSH_INTERVAL_MS
 
         @field:PluginBuilderAttribute
         @JvmField
-        var maxQueueSize: Int = MAX_QUEUE_SIZE
+        public var maxQueueSize: Int = MAX_QUEUE_SIZE
 
         @field:PluginBuilderAttribute
         @JvmField
-        var writeConcern: String = WRITE_CONCERN
+        public var writeConcern: String = WRITE_CONCERN
 
         @field:PluginBuilderAttribute
         @JvmField
-        var shutdownTimeoutMs: Long = SHUTDOWN_TIMEOUT_MS
+        public var shutdownTimeoutMs: Long = SHUTDOWN_TIMEOUT_MS
 
         /** IANA zone id (e.g. America/Port-au-Prince) used to name rolled collections. */
         @field:PluginBuilderAttribute
         @JvmField
-        var timeZone: String = TIME_ZONE
+        public var timeZone: String = TIME_ZONE
 
         /**
          * When true (default), logged objects are stored as nested documents of their public properties, so
@@ -413,7 +413,7 @@ class MongoDbAppender(
          */
         @field:PluginBuilderAttribute
         @JvmField
-        var serializeObjects: Boolean = SERIALIZE_OBJECTS
+        public var serializeObjects: Boolean = SERIALIZE_OBJECTS
 
         /**
          * Comma-separated field names left out of stored documents at any depth, e.g. "password,*token,*secret*".
@@ -421,7 +421,7 @@ class MongoDbAppender(
          */
         @field:PluginBuilderAttribute
         @JvmField
-        var excludeFields: String = EXCLUDE_FIELDS
+        public var excludeFields: String = EXCLUDE_FIELDS
 
         /**
          * Store the caller's class, method, file and line under `source`. Off by default: loggerName already
@@ -430,7 +430,7 @@ class MongoDbAppender(
          */
         @field:PluginBuilderAttribute
         @JvmField
-        var includeLocation: Boolean = INCLUDE_LOCATION
+        public var includeLocation: Boolean = INCLUDE_LOCATION
 
         /**
          * Comma-separated fields to index, e.g. "level,loggerName,properties.args.customer.name". Each gets a
@@ -438,30 +438,30 @@ class MongoDbAppender(
          */
         @field:PluginBuilderAttribute
         @JvmField
-        var indexedFields: String = INDEXED_FIELDS
+        public var indexedFields: String = INDEXED_FIELDS
 
         @field:PluginElement("Filter")
         @JvmField
-        var filter: Filter? = null
+        public var filter: Filter? = null
 
         // Log4j's annotation processor requires a public setX returning the builder for every attribute;
         // @JvmField above keeps Kotlin from generating a conflicting void setX.
-        fun setName(value: String?) = apply { name = value }
-        fun setConnectionString(value: String?) = apply { connectionString = value }
-        fun setDatabase(value: String?) = apply { database = value }
-        fun setCollection(value: String) = apply { collection = value }
-        fun setRollingInterval(value: String) = apply { rollingInterval = value }
-        fun setBatchSize(value: Int) = apply { batchSize = value }
-        fun setFlushIntervalMs(value: Long) = apply { flushIntervalMs = value }
-        fun setMaxQueueSize(value: Int) = apply { maxQueueSize = value }
-        fun setWriteConcern(value: String) = apply { writeConcern = value }
-        fun setShutdownTimeoutMs(value: Long) = apply { shutdownTimeoutMs = value }
-        fun setTimeZone(value: String) = apply { timeZone = value }
-        fun setSerializeObjects(value: Boolean) = apply { serializeObjects = value }
-        fun setExcludeFields(value: String) = apply { excludeFields = value }
-        fun setIncludeLocation(value: Boolean) = apply { includeLocation = value }
-        fun setIndexedFields(value: String) = apply { indexedFields = value }
-        fun setFilter(value: Filter?) = apply { filter = value }
+        public fun setName(value: String?): Builder = apply { name = value }
+        public fun setConnectionString(value: String?): Builder = apply { connectionString = value }
+        public fun setDatabase(value: String?): Builder = apply { database = value }
+        public fun setCollection(value: String): Builder = apply { collection = value }
+        public fun setRollingInterval(value: String): Builder = apply { rollingInterval = value }
+        public fun setBatchSize(value: Int): Builder = apply { batchSize = value }
+        public fun setFlushIntervalMs(value: Long): Builder = apply { flushIntervalMs = value }
+        public fun setMaxQueueSize(value: Int): Builder = apply { maxQueueSize = value }
+        public fun setWriteConcern(value: String): Builder = apply { writeConcern = value }
+        public fun setShutdownTimeoutMs(value: Long): Builder = apply { shutdownTimeoutMs = value }
+        public fun setTimeZone(value: String): Builder = apply { timeZone = value }
+        public fun setSerializeObjects(value: Boolean): Builder = apply { serializeObjects = value }
+        public fun setExcludeFields(value: String): Builder = apply { excludeFields = value }
+        public fun setIncludeLocation(value: Boolean): Builder = apply { includeLocation = value }
+        public fun setIndexedFields(value: String): Builder = apply { indexedFields = value }
+        public fun setFilter(value: Filter?): Builder = apply { filter = value }
 
         override fun build(): MongoDbAppender? {
             val name = name
@@ -495,13 +495,13 @@ class MongoDbAppender(
         }
     }
 
-    companion object {
+    public companion object {
         // Log4j's own diagnostics channel: shown according to <Configuration status="...">, where ERROR is the
         // default. Lost events are logged at ERROR, problems the appender works around at WARN.
         private val statusLogger = StatusLogger.getLogger()
 
         @PluginBuilderFactory
         @JvmStatic
-        fun newBuilder(): Builder = Builder()
+        public fun newBuilder(): Builder = Builder()
     }
 }

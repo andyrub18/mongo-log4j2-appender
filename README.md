@@ -19,7 +19,7 @@ db.app_logs_202610.find({ "properties.args.customer.name": "alice" })
 - Log4j 2 (`log4j-core`, provided by your application; built against 2.26.1)
 - MongoDB (tested against MongoDB 8)
 
-The MongoDB Kotlin driver, kotlinx-coroutines and kotlin-reflect come in as dependencies.
+The MongoDB Kotlin driver, kotlinx-coroutines, kotlinx-datetime and kotlin-reflect come in as dependencies.
 
 ## Installation
 
@@ -284,7 +284,9 @@ and release the deployment in the Central Portal.
 - `StructuredDataMessage` metadata moved from `sd.id`, `sd.message`, `sd.type` to `sd: { id, message, type }`.
 - `java.time` and `java.util.Date` values are stored as BSON dates instead of strings.
 - A trailing exception is no longer repeated in `properties.args`.
-- `MongoDbAppender.create(...)` is replaced by `MongoDbAppender.newBuilder()`.
+- `MongoDbAppender.create(...)` is replaced by `MongoDbAppender.newBuilder()`. The public API is now
+  just the appender, its builder and `droppedEventCount`; the constructor, `LogEntry`,
+  `RollingInterval`, the default constants and the helper functions are internal.
 
 ## License
 

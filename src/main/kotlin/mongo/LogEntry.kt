@@ -17,7 +17,7 @@ import kotlin.collections.iterator
 import kotlin.time.Clock
 import kotlin.time.Instant
 
-data class LogEntry(
+internal data class LogEntry(
     // Assigned here rather than by the driver at encode time, so re-sending a batch whose first attempt
     // landed hits a duplicate _id instead of storing every event twice
     @param:BsonId

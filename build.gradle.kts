@@ -22,9 +22,10 @@ dependencies {
     annotationProcessor("org.apache.logging.log4j:log4j-core:2.26.1")
     kapt("org.apache.logging.log4j:log4j-core:2.26.1")
 
-    // API types you expose (Log4j annotations, kotlinx-datetime)
+    // The public API (the appender and its builder) is built on Log4j types
     api("org.apache.logging.log4j:log4j-api:2.26.1")
-    api("org.jetbrains.kotlinx:kotlinx-datetime:0.8.0")
+    // Used internally only (collection naming, date conversion), so not on consumers' compile classpath
+    implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.8.0")
 
     // MongoDB Kotlin coroutine driver
     implementation(platform("org.mongodb:mongodb-driver-bom:5.13.0"))
@@ -99,6 +100,8 @@ tasks.test {
     useJUnitPlatform()
 }
 kotlin {
+    // Every public declaration must say so explicitly, so nothing joins the library's API by accident
+    explicitApi()
     jvmToolchain(21)
     compilerOptions {
         freeCompilerArgs.addAll("-Xjsr305=strict", "-opt-in=kotlin.time.ExperimentalTime" )

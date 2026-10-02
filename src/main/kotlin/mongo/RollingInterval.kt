@@ -9,7 +9,7 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
 
-enum class RollingInterval(val format: DateTimeFormat<LocalDateTime>) {
+internal enum class RollingInterval(val format: DateTimeFormat<LocalDateTime>) {
     Year(LocalDateTime.Format {
         year()
     }),
