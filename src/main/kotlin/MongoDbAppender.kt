@@ -4,6 +4,12 @@ import com.mongodb.ConnectionString
 import com.mongodb.ErrorCategory
 import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoClientSettings
+import com.mongodb.MongoConnectionPoolClearedException
+import com.mongodb.MongoException
+import com.mongodb.MongoNodeIsRecoveringException
+import com.mongodb.MongoNotPrimaryException
+import com.mongodb.MongoSocketException
+import com.mongodb.MongoTimeoutException
 import com.mongodb.WriteConcern
 import com.mongodb.bulk.BulkWriteError
 import com.mongodb.client.model.InsertManyOptions
@@ -265,7 +271,8 @@ class MongoDbAppender(
     }
 
     /**
-     * Inserts [batch], retrying only failures whose outcome is unknown (network errors, timeouts).
+     * Inserts [batch], retrying only transient failures (see [isTransient]); any other error would fail the
+     * same way on every attempt, so the batch is dropped at once.
      * Re-sending is safe: entries carry their own _id, so a document an earlier attempt already stored
      * comes back as a duplicate-key error and counts as written.
      */
@@ -296,10 +303,12 @@ class MongoDbAppender(
                 return
             } catch (t: Throwable) {
                 attempt++
-                if (attempt >= 5) {
+                val transient = t.isTransient()
+                if (!transient || attempt >= 5) {
                     dropped.addAndGet(batch.size.toLong())
+                    val reason = if (transient) "failed after $attempt attempts" else "failed with a non-retryable error"
                     System.err.println(
-                        "MongoDbAppender insert failed after $attempt attempts; dropping ${batch.size} events. " +
+                        "MongoDbAppender insert $reason; dropping ${batch.size} events. " +
                                 "Cause: ${t.message}\n${t.stackTraceToString()}"
                     )
                     return
@@ -315,6 +324,21 @@ class MongoDbAppender(
 
     private fun BulkWriteError.isDuplicateId() =
         ErrorCategory.fromErrorCode(code) == ErrorCategory.DUPLICATE_KEY && message.contains("_id_")
+
+    /**
+     * Failures that the same request can get past later: the network, MongoDB being unreachable, a replica
+     * set election, or an error the server or driver labels retryable. Anything else (a rejected command such
+     * as BadValue, a document the driver cannot encode, ...) fails the same way every time.
+     */
+    private fun Throwable.isTransient(): Boolean = when (this) {
+        is MongoSocketException, is MongoTimeoutException, is MongoConnectionPoolClearedException,
+        is MongoNotPrimaryException, is MongoNodeIsRecoveringException -> true
+        // "RetryableWriteError" is attached by the server (4.4+) or the driver; its constant is driver-internal
+        is MongoException -> hasErrorLabel("RetryableWriteError") ||
+                hasErrorLabel(MongoException.RETRYABLE_ERROR_LABEL) ||
+                hasErrorLabel(MongoException.SYSTEM_OVERLOADED_ERROR_LABEL)
+        else -> false
+    }
 
     private fun parseWriteConcern(value: String?): WriteConcern {
         return when (value?.trim()?.uppercase()) {
