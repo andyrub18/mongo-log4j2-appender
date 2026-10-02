@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.mongodb.MongoDBContainer
+import java.time.Instant
+import java.util.Date
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -25,7 +27,7 @@ private const val DATABASE = "appender_test"
 
 // internal = public on the JVM, so the appender's reflective mapping can read them
 internal data class Customer(val name: String, val password: String)
-internal data class Order(val id: Int, val customer: Customer, val items: List<String>)
+internal data class Order(val id: Int, val customer: Customer, val items: List<String>, val placedAt: Instant)
 
 /** End-to-end tests against a real MongoDB; skipped when Docker is not available. */
 @Testcontainers(disabledWithoutDocker = true)
@@ -175,16 +177,26 @@ class MongoDbAppenderContainerTest {
         val ctx = startLoggerContext(mongoConfiguration(attributes(collection) + ("excludeFields" to "password")))
         val logger = ctx.getLogger("orders")
 
-        logger.info("order placed {}", Order(42, Customer("alice", "s3cret"), listOf("A1", "B2")))
-        logger.info("order placed {}", Order(43, Customer("bob", "hunter2"), listOf("C3")))
+        val oct2 = Instant.parse("2026-10-02T10:00:00Z")
+        val oct1 = Instant.parse("2026-10-01T10:00:00Z")
+        logger.info("order placed {}", Order(42, Customer("alice", "s3cret"), listOf("A1", "B2"), oct2))
+        logger.info("order placed {}", Order(43, Customer("bob", "hunter2"), listOf("C3"), oct1))
         ctx.stop()
 
-        val found = withDatabase { db ->
+        val (found, placedOnOct2) = withDatabase { db ->
             val name = db.listCollectionNames().toList().first { it.startsWith("${collection}_") }
-            db.getCollection<Document>(name).find(Filters.eq("properties.args.customer.name", "alice")).toList()
+            val logs = db.getCollection<Document>(name)
+            logs.find(Filters.eq("properties.args.customer.name", "alice")).toList() to
+                    // A date-range query on a java.time.Instant field: only works if it was stored as a BSON date
+                    logs.find(Filters.gte("properties.args.placedAt", Date.from(Instant.parse("2026-10-02T00:00:00Z"))))
+                        .toList()
         }
+        // The single {} argument of "order placed {}"
+        fun Document.loggedOrder() = get("properties", Document::class.java).getList("args", Document::class.java).single()
+
         assertEquals(1, found.size)
-        val order = found.single().get("properties", Document::class.java).getList("args", Document::class.java).single()
+        assertEquals(listOf(42), placedOnOct2.map { it.loggedOrder().getInteger("id") })
+        val order = found.single().loggedOrder()
         assertEquals(42, order.getInteger("id"))
         assertEquals(listOf("A1", "B2"), order.getList("items", String::class.java))
         assertEquals(setOf("name"), order.get("customer", Document::class.java).keys)
@@ -212,6 +224,40 @@ class MongoDbAppenderContainerTest {
         val source = located.get("source", Document::class.java)
         assertEquals(MongoDbAppenderContainerTest::class.java.name, source.getString("className"))
         assertTrue(source.getInteger("lineNumber") > 0)
+    }
+
+    @Test
+    fun `collections get a utcTimestamp index plus one per indexedFields entry`() {
+        val collection = uniqueCollection("indexed")
+        val name = RollingInterval.getCollectionName(collection, RollingInterval.Year)
+        val ctx = startLoggerContext(
+            mongoConfiguration(
+                attributes(collection) + mapOf("rollingInterval" to "Year", "indexedFields" to "level, loggerName")
+            )
+        )
+        try {
+            ctx.getLogger("indexed").info("hello")
+            val expected = setOf(
+                Document("_id", 1),
+                Document("utcTimestamp", -1),
+                Document("level", 1).append("utcTimestamp", -1),
+                Document("loggerName", 1).append("utcTimestamp", -1),
+            )
+
+            // Indexes are built in the background so a large existing collection never stalls logging: poll
+            val deadline = System.nanoTime() + 10_000_000_000L
+            var keys: Set<Document>
+            do {
+                keys = withDatabase { db ->
+                    db.getCollection<Document>(name).listIndexes().toList().map { it.get("key", Document::class.java) }.toSet()
+                }
+                if (keys == expected) break
+                Thread.sleep(100)
+            } while (System.nanoTime() < deadline)
+            assertEquals(expected, keys)
+        } finally {
+            ctx.stop()
+        }
     }
 
     private fun uniqueCollection(prefix: String) = "${prefix}_${System.nanoTime()}"

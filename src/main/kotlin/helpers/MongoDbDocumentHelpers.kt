@@ -127,6 +127,7 @@ internal fun Any?.toBsonValue(mapping: BsonMapping = BsonMapping.DEFAULT, depth:
         is Boolean -> BsonBoolean(this)
         is Int -> BsonInt32(this)
         is Short -> BsonInt32(this.toInt())
+        is Byte -> BsonInt32(this.toInt())
         is Long -> BsonInt64(this)
         is Float -> BsonDouble(this.toDouble())
         is Double -> BsonDouble(this)
@@ -167,6 +168,17 @@ internal fun Any?.toBsonValue(mapping: BsonMapping = BsonMapping.DEFAULT, depth:
         }
 
         is TimeZone -> BsonString(this.id)
+
+        // java.time / java.util dates: real BSON dates, so range queries and sorting work. Must precede the
+        // Comparable fallback below, which would store them as text. Same rules as the kotlinx types above.
+        is java.time.Instant -> BsonDateTime(this.toEpochMilli())
+        is java.time.ZonedDateTime -> BsonDateTime(this.toInstant().toEpochMilli())
+        is java.time.OffsetDateTime -> BsonDateTime(this.toInstant().toEpochMilli())
+        is java.time.LocalDateTime -> BsonDateTime(this.toInstant(java.time.ZoneOffset.UTC).toEpochMilli())
+        is java.time.LocalDate -> BsonString(this.toString())
+        is java.time.LocalTime -> BsonString(this.toString())
+        is Date -> BsonDateTime(this.time) // also java.sql.Date / Timestamp
+        is Calendar -> BsonDateTime(this.timeInMillis)
 
         // IDs and enums (covers org.springframework.http.HttpMethod)
         is UUID -> BsonBinary(this)

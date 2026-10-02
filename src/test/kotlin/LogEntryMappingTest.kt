@@ -8,9 +8,12 @@ import org.apache.logging.log4j.core.impl.Log4jLogEvent
 import org.apache.logging.log4j.message.ObjectMessage
 import org.apache.logging.log4j.message.ParameterizedMessage
 import org.apache.logging.log4j.message.StringMapMessage
+import org.apache.logging.log4j.message.StructuredDataMessage
 import org.apache.logging.log4j.util.SortedArrayStringMap
 import org.bson.BsonBoolean
+import org.bson.BsonDateTime
 import org.bson.BsonDocument
+import org.bson.BsonInt32
 import org.bson.BsonString
 import org.bson.BsonValue
 import org.apache.logging.log4j.core.LogEvent
@@ -119,6 +122,45 @@ class LogEntryMappingTest {
         val withLocation = LogEntry.fromLogEvent(counting, includeLocation = true)
         assertTrue(sourceCalls > 0)
         assertNotNull(withLocation.source)
+    }
+
+    @Test
+    fun `java date types are stored as BSON dates and Byte as a number`() {
+        val instant = java.time.Instant.parse("2026-10-02T14:30:00Z")
+        val logged = mapOf(
+            "instant" to instant,
+            "zoned" to instant.atZone(java.time.ZoneId.of("America/Port-au-Prince")),
+            "offset" to instant.atOffset(java.time.ZoneOffset.ofHours(-4)),
+            "localDateTime" to java.time.LocalDateTime.parse("2026-10-02T14:30:00"), // read as UTC
+            "date" to java.util.Date.from(instant),
+            "sqlTimestamp" to java.sql.Timestamp.from(instant),
+            "calendar" to java.util.Calendar.getInstance().apply { timeInMillis = instant.toEpochMilli() },
+            "localDate" to java.time.LocalDate.parse("2026-10-02"),
+            "byte" to 7.toByte(),
+        )
+
+        val stored = LogEntry.fromLogEvent(logEvent(ObjectMessage(logged))).properties.getDocument("object")
+
+        listOf("instant", "zoned", "offset", "localDateTime", "date", "sqlTimestamp", "calendar").forEach {
+            assertEquals(BsonDateTime(instant.toEpochMilli()), stored[it], it)
+        }
+        assertEquals(BsonString("2026-10-02"), stored["localDate"])
+        assertEquals(BsonInt32(7), stored["byte"])
+    }
+
+    @Test
+    fun `structured data metadata is nested under sd so it can be queried`() {
+        val message = StructuredDataMessage("Audit@32473", "login ok", "Audit").with("user", "alice")
+
+        val properties = LogEntry.fromLogEvent(logEvent(message)).properties
+
+        assertEquals(BsonString("alice"), properties["user"])
+        assertEquals(
+            BsonDocument("id", BsonString("Audit@32473"))
+                .append("message", BsonString("login ok"))
+                .append("type", BsonString("Audit")),
+            properties["sd"]
+        )
     }
 
     @Test

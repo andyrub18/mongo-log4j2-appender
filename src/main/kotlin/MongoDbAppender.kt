@@ -20,6 +20,7 @@ import io.github.andyruban.mongo.BATCH_SIZE
 import io.github.andyruban.mongo.DEFAULT_COLLECTION_NAME
 import io.github.andyruban.mongo.FLUSH_INTERVAL_MS
 import io.github.andyruban.mongo.INCLUDE_LOCATION
+import io.github.andyruban.mongo.INDEXED_FIELDS
 import io.github.andyruban.mongo.LogEntry
 import io.github.andyruban.mongo.MAX_QUEUE_SIZE
 import io.github.andyruban.mongo.ROLLING_INTERVAL
@@ -30,6 +31,7 @@ import io.github.andyruban.mongo.SHUTDOWN_TIMEOUT_MS
 import io.github.andyruban.mongo.TIME_ZONE
 import io.github.andyruban.mongo.WRITE_CONCERN
 import io.github.andyruban.helpers.BsonMapping
+import io.github.andyruban.helpers.ensureLogIndexes
 import io.github.andyruban.helpers.verifyCollectionExists
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -88,7 +90,8 @@ class MongoDbAppender(
     internal val timeZone: TimeZone = TimeZone.UTC,
     internal val serializeObjects: Boolean = SERIALIZE_OBJECTS,
     internal val excludeFields: List<String> = emptyList(),
-    internal val includeLocation: Boolean = INCLUDE_LOCATION
+    internal val includeLocation: Boolean = INCLUDE_LOCATION,
+    internal val indexedFields: List<String> = emptyList()
 ) : AbstractAppender(name, filter, null, true, emptyArray()) {
     private lateinit var client: MongoClient
     private lateinit var database: MongoDatabase
@@ -196,18 +199,33 @@ class MongoDbAppender(
         return true
     }
 
+    /** Once per collection: make sure it exists, then build its indexes in the background. */
+    private suspend fun prepareCollection(name: String) {
+        if (!verifiedCollections.add(name)) return
+        runCatching { database.verifyCollectionExists(name) }
+            .onFailure { t ->
+                System.err.println(
+                    "MongoDbAppender collection verify failed (continuing): ${t.message}\n${t.stackTraceToString()}"
+                )
+            }
+        // Not awaited: indexing an existing large collection (e.g. the current month's, on first upgrade) can take
+        // minutes, and the worker must keep draining the queue meanwhile. On a new collection it is instant.
+        scope.launch {
+            try {
+                database.ensureLogIndexes(name, indexedFields)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                System.err.println("MongoDbAppender could not create indexes on $name (continuing): ${t.message}")
+            }
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun runWorker() {
         var currentCollection = RollingInterval.getCollectionName(baseCollectionName, rollingInterval, timeZone)
         var currentCol: MongoCollection<LogEntry> = database.getCollection(currentCollection)
-        if (verifiedCollections.add(currentCollection)) {
-            runCatching { database.verifyCollectionExists(currentCollection) }
-                .onFailure { t ->
-                    System.err.println(
-                        "MongoDbAppender collection verify failed (continuing): ${t.message}\n${t.stackTraceToString()}"
-                    )
-                }
-        }
+        prepareCollection(currentCollection)
 
         var currentBatch = ArrayList<LogEntry>(batchSize)
 
@@ -244,14 +262,7 @@ class MongoDbAppender(
                                 currentBatch = ArrayList(batchSize)
                             }
                             currentCollection = targetCollection
-                            if (verifiedCollections.add(currentCollection)) {
-                                runCatching { database.verifyCollectionExists(currentCollection) }
-                                    .onFailure { t ->
-                                        System.err.println(
-                                            "MongoDbAppender collection verify failed (continuing): ${t.message}\n${t.stackTraceToString()}"
-                                        )
-                                    }
-                            }
+                            prepareCollection(currentCollection)
                             currentCol = database.getCollection(currentCollection)
                         } else if (currentBatch.isNotEmpty()) {
                             flushBatchResilient(currentCol, currentBatch)
@@ -436,6 +447,14 @@ class MongoDbAppender(
         @JvmField
         var includeLocation: Boolean = INCLUDE_LOCATION
 
+        /**
+         * Comma-separated fields to index, e.g. "level,loggerName,properties.args.customer.name". Each gets a
+         * (field, utcTimestamp) index; utcTimestamp alone is always indexed. Every index slows inserts a little.
+         */
+        @field:PluginBuilderAttribute
+        @JvmField
+        var indexedFields: String = INDEXED_FIELDS
+
         @field:PluginElement("Filter")
         @JvmField
         var filter: Filter? = null
@@ -456,6 +475,7 @@ class MongoDbAppender(
         fun setSerializeObjects(value: Boolean) = apply { serializeObjects = value }
         fun setExcludeFields(value: String) = apply { excludeFields = value }
         fun setIncludeLocation(value: Boolean) = apply { includeLocation = value }
+        fun setIndexedFields(value: String) = apply { indexedFields = value }
         fun setFilter(value: Filter?) = apply { filter = value }
 
         override fun build(): MongoDbAppender? {
@@ -484,7 +504,8 @@ class MongoDbAppender(
                 timeZone = zone,
                 serializeObjects = serializeObjects,
                 excludeFields = excludeFields.split(",").map { it.trim() }.filter { it.isNotEmpty() },
-                includeLocation = includeLocation
+                includeLocation = includeLocation,
+                indexedFields = indexedFields.split(",").map { it.trim() }.filter { it.isNotEmpty() }
             )
         }
     }

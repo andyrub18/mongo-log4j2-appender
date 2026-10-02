@@ -45,6 +45,7 @@ class MongoDbAppenderTest {
             assertEquals(SERIALIZE_OBJECTS, appender.serializeObjects)
             assertEquals(emptyList(), appender.excludeFields)
             assertEquals(INCLUDE_LOCATION, appender.includeLocation)
+            assertEquals(emptyList(), appender.indexedFields)
         } finally {
             ctx.stop()
         }
@@ -68,6 +69,7 @@ class MongoDbAppenderTest {
                     "serializeObjects" to false,
                     "excludeFields" to " password , *token ",
                     "includeLocation" to true,
+                    "indexedFields" to "level, properties.args.customer.name",
                 )
             )
         )
@@ -84,6 +86,7 @@ class MongoDbAppenderTest {
             assertEquals(false, appender.serializeObjects)
             assertEquals(listOf("password", "*token"), appender.excludeFields)
             assertEquals(true, appender.includeLocation)
+            assertEquals(listOf("level", "properties.args.customer.name"), appender.indexedFields)
         } finally {
             ctx.stop()
         }

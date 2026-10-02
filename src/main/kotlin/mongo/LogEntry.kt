@@ -97,9 +97,14 @@ data class LogEntry(
                                 if (mapping.isExcluded(k)) continue
                                 doc.append(k.toString().sanitizeElementName(), v.toBsonValueSafe(mapping))
                             }
-                            doc.append("sd.id", msg.id.toBsonValueSafe())
-                            doc.append("sd.message", msg.format.toBsonValueSafe())
-                            doc.append("sd.type", msg.type.toBsonValueSafe())
+                            // Nested, not "sd.id": MongoDB reads a dot in a query as a path step, so a field
+                            // literally named "sd.id" cannot be matched by properties.sd.id
+                            doc.append(
+                                "sd", BsonDocument()
+                                    .append("id", msg.id?.toString().toBsonValueSafe()) // e.g. "Audit@32473"
+                                    .append("message", msg.format.toBsonValueSafe())
+                                    .append("type", msg.type.toBsonValueSafe())
+                            )
                             doc
                         }
 

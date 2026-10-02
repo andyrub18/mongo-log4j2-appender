@@ -13,3 +13,5 @@ const val SERIALIZE_OBJECTS = true
 const val EXCLUDE_FIELDS = ""
 // Off: the class is already in loggerName, and location costs a stack walk per event on the logging thread
 const val INCLUDE_LOCATION = false
+// Extra indexes, each paired with utcTimestamp; the utcTimestamp index itself is always created
+const val INDEXED_FIELDS = ""
