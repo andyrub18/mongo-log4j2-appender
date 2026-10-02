@@ -335,10 +335,11 @@ public class MongoDbAppender internal constructor(
     private fun Throwable.isTransient(): Boolean = when (this) {
         is MongoSocketException, is MongoTimeoutException, is MongoConnectionPoolClearedException,
         is MongoNotPrimaryException, is MongoNodeIsRecoveringException -> true
-        // "RetryableWriteError" is attached by the server (4.4+) or the driver; its constant is driver-internal
+        // Written as strings: "RetryableWriteError" has no public constant, and the other two only exist from
+        // driver 5.12, while applications may pin an older driver (Spring Boot's BOM pins 5.8 in some applications)
         is MongoException -> hasErrorLabel("RetryableWriteError") ||
-                hasErrorLabel(MongoException.RETRYABLE_ERROR_LABEL) ||
-                hasErrorLabel(MongoException.SYSTEM_OVERLOADED_ERROR_LABEL)
+                hasErrorLabel("RetryableError") ||
+                hasErrorLabel("SystemOverloadedError")
         else -> false
     }
 
