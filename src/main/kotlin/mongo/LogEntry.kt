@@ -131,7 +131,12 @@ data class LogEntry(
                         }
 
                         else -> {
-                            val params = msg.parameters
+                            // A trailing exception (log.error("x {}", id, e)) stays in the parameters even though
+                            // Log4j treats it as the event's exception; it is stored once, under exception
+                            val params = msg.parameters?.let { p ->
+                                if (p.isNotEmpty() && msg.throwable != null && p.last() === msg.throwable) p.copyOf(p.size - 1)
+                                else p
+                            }
                             if (params != null && params.isNotEmpty()) {
                                 val arr = BsonArray()
                                 for (p in params) arr.add(p.toBsonValueSafe(mapping))

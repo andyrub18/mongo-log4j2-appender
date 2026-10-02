@@ -10,6 +10,7 @@ import org.apache.logging.log4j.message.ParameterizedMessage
 import org.apache.logging.log4j.message.StringMapMessage
 import org.apache.logging.log4j.message.StructuredDataMessage
 import org.apache.logging.log4j.util.SortedArrayStringMap
+import org.bson.BsonArray
 import org.bson.BsonBoolean
 import org.bson.BsonDateTime
 import org.bson.BsonDocument
@@ -51,6 +52,16 @@ class LogEntryMappingTest {
         val entry = LogEntry.fromLogEvent(logEvent(ParameterizedMessage("login {}", Account("alice", "s3cret"))))
 
         assertEquals("alice", entry.properties.getArray("args")[0].asDocument().getString("owner").value)
+    }
+
+    @Test
+    fun `a trailing exception is not repeated in the parameters`() {
+        // log.error("payment failed for order {}", 42, e): Log4j makes e the event's exception
+        val message = ParameterizedMessage("payment failed for order {}", 42, IllegalStateException("card declined"))
+
+        val entry = LogEntry.fromLogEvent(logEvent(message))
+
+        assertEquals(BsonArray(listOf(BsonInt32(42))), entry.properties["args"])
     }
 
     @Test
