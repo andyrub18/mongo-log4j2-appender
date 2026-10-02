@@ -139,7 +139,7 @@ class MongoDbAppender(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             worker = scope.launch { runWorker() }
         } catch (t: Throwable) {
-            System.err.println("MongoDbAppender failed to start: ${t.message}")
+            statusLogger.error("MongoDbAppender {} failed to start", name, t)
         }
         super.start()
     }
@@ -151,9 +151,7 @@ class MongoDbAppender(
         val entry = try {
             LogEntry.fromLogEvent(event, mapping, includeLocation)
         } catch (t: Throwable) {
-            System.err.println(
-                "MongoDbAppender mapping error (dropping event): ${t.message}\n${t.stackTraceToString()}"
-            )
+            statusLogger.error("MongoDbAppender {} could not map an event; dropping it", name, t)
             dropped.incrementAndGet()
             return
         }
@@ -173,7 +171,7 @@ class MongoDbAppender(
             worker?.let { job ->
                 val drained = runBlocking { withTimeoutOrNull(waitMs) { job.join() } } != null
                 if (!drained) {
-                    System.err.println("MongoDbAppender did not drain within ${waitMs}ms; discarding pending events.")
+                    statusLogger.error("MongoDbAppender {} did not drain within {} ms; discarding pending events", name, waitMs)
                     channel.cancel()
                     job.cancel()
                     runBlocking { withTimeoutOrNull(1_000L) { job.join() } }
@@ -181,13 +179,13 @@ class MongoDbAppender(
             }
             val lost = dropped.get()
             if (lost > 0) {
-                System.err.println("MongoDbAppender dropped $lost log events.")
+                statusLogger.error("MongoDbAppender {} dropped {} log events in total", name, lost)
             }
         } catch (ie: InterruptedException) {
             Thread.currentThread().interrupt()
-            System.err.println("MongoDbAppender interrupted while stopping; pending events may be lost.")
+            statusLogger.error("MongoDbAppender {} interrupted while stopping; pending events may be lost", name)
         } catch (t: Throwable) {
-            System.err.println("MongoDbAppender failed to stop cleanly: ${t.message}")
+            statusLogger.error("MongoDbAppender {} failed to stop cleanly", name, t)
         } finally {
             if (this::scope.isInitialized) scope.cancel()
             try {
@@ -204,9 +202,7 @@ class MongoDbAppender(
         if (!verifiedCollections.add(name)) return
         runCatching { database.verifyCollectionExists(name) }
             .onFailure { t ->
-                System.err.println(
-                    "MongoDbAppender collection verify failed (continuing): ${t.message}\n${t.stackTraceToString()}"
-                )
+                statusLogger.warn("MongoDbAppender {} could not check collection {} (continuing)", this.name, name, t)
             }
         // Not awaited: indexing an existing large collection (e.g. the current month's, on first upgrade) can take
         // minutes, and the worker must keep draining the queue meanwhile. On a new collection it is instant.
@@ -216,7 +212,7 @@ class MongoDbAppender(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                System.err.println("MongoDbAppender could not create indexes on $name (continuing): ${t.message}")
+                statusLogger.warn("MongoDbAppender {} could not create indexes on {} (continuing)", this@MongoDbAppender.name, name, t)
             }
         }
     }
@@ -273,7 +269,7 @@ class MongoDbAppender(
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
-                    System.err.println("MongoDbAppender worker loop error (continuing): ${t.message}\n${t.stackTraceToString()}")
+                    statusLogger.error("MongoDbAppender {} worker error (continuing)", name, t)
                 }
             }
 
@@ -283,7 +279,7 @@ class MongoDbAppender(
             dropped.addAndGet(currentBatch.size.toLong())
             throw ce
         } catch (t: Throwable) {
-            System.err.println("MongoDbAppender final flush failed: ${t.message}\n${t.stackTraceToString()}")
+            statusLogger.error("MongoDbAppender {} final flush failed", name, t)
         }
     }
 
@@ -309,13 +305,13 @@ class MongoDbAppender(
                 val rejected = e.writeErrors.filterNot { it.isDuplicateId() }
                 if (rejected.isNotEmpty()) {
                     dropped.addAndGet(rejected.size.toLong())
-                    System.err.println(
-                        "MongoDbAppender: server rejected ${rejected.size} of ${batch.size} events (not retried). " +
-                                "First error: ${rejected.first().message}"
+                    statusLogger.error(
+                        "MongoDbAppender {}: server rejected {} of {} events (not retried). First error: {}",
+                        name, rejected.size, batch.size, rejected.first().message
                     )
                 }
                 e.writeConcernError?.let {
-                    System.err.println("MongoDbAppender: events stored but write concern not satisfied: ${it.message}")
+                    statusLogger.warn("MongoDbAppender {}: events stored but write concern not satisfied: {}", name, it.message)
                 }
                 return
             } catch (t: Throwable) {
@@ -324,15 +320,12 @@ class MongoDbAppender(
                 if (!transient || attempt >= 5) {
                     dropped.addAndGet(batch.size.toLong())
                     val reason = if (transient) "failed after $attempt attempts" else "failed with a non-retryable error"
-                    System.err.println(
-                        "MongoDbAppender insert $reason; dropping ${batch.size} events. " +
-                                "Cause: ${t.message}\n${t.stackTraceToString()}"
-                    )
+                    statusLogger.error("MongoDbAppender {} insert {}; dropping {} events", name, reason, batch.size, t)
                     return
                 }
                 val jitter = (delayMs * 0.2 * Random.nextDouble()).toLong()
                 val sleep = (delayMs + jitter).coerceAtMost(5_000L)
-                System.err.println("MongoDbAppender insert retry #$attempt in ${sleep}ms: ${t.message}")
+                statusLogger.warn("MongoDbAppender {} insert retry #{} in {} ms: {}", name, attempt, sleep, t.message)
                 delay(sleep)
                 delayMs = (delayMs * 2).coerceAtMost(5_000L)
             }
@@ -486,7 +479,7 @@ class MongoDbAppender(
             val interval = runCatching { RollingInterval.valueOf(rollingInterval) }.getOrDefault(RollingInterval.Day)
             val zone = runCatching { TimeZone.of(timeZone) }.getOrElse {
                 // Keep logging (in UTC-named collections) rather than losing the appender over a typo
-                StatusLogger.getLogger().error("MongoDbAppender: unknown timeZone '{}', using UTC", timeZone)
+                statusLogger.error("MongoDbAppender {}: unknown timeZone '{}', using UTC", name, timeZone)
                 TimeZone.UTC
             }
             return MongoDbAppender(
@@ -511,6 +504,10 @@ class MongoDbAppender(
     }
 
     companion object {
+        // Log4j's own diagnostics channel: shown according to <Configuration status="...">, where ERROR is the
+        // default. Lost events are logged at ERROR, problems the appender works around at WARN.
+        private val statusLogger = StatusLogger.getLogger()
+
         @PluginBuilderFactory
         @JvmStatic
         fun newBuilder(): Builder = Builder()
