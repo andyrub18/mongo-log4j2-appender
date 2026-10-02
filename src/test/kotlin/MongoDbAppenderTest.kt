@@ -1,0 +1,110 @@
+package io.github.andyruban
+
+import io.github.andyruban.mongo.BATCH_SIZE
+import io.github.andyruban.mongo.DEFAULT_COLLECTION_NAME
+import io.github.andyruban.mongo.FLUSH_INTERVAL_MS
+import io.github.andyruban.mongo.MAX_QUEUE_SIZE
+import io.github.andyruban.mongo.ROLLING_INTERVAL
+import io.github.andyruban.mongo.RollingInterval
+import io.github.andyruban.mongo.SHUTDOWN_TIMEOUT_MS
+import io.github.andyruban.mongo.WRITE_CONCERN
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+// Nothing listens on port 1. Server selection gives up quickly, so stopping the appender stays fast.
+private const val UNREACHABLE_MONGO = "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200&connectTimeoutMS=200"
+
+// Same unreachable server, but the worker stays blocked in server selection far longer than any test runs,
+// so nothing ever drains the queue.
+private const val STALLED_MONGO = "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=30000&connectTimeoutMS=200"
+
+/** Tests that need no MongoDB server. */
+class MongoDbAppenderTest {
+
+    @Test
+    fun `attributes missing from the configuration fall back to the declared defaults`() {
+        val ctx = startLoggerContext(
+            mongoConfiguration(mapOf("connectionString" to UNREACHABLE_MONGO, "database" to "test"))
+        )
+        try {
+            val appender = assertNotNull(ctx.mongoAppender(), "appender should be created from required attributes only")
+            assertEquals(DEFAULT_COLLECTION_NAME, appender.baseCollectionName)
+            assertEquals(RollingInterval.valueOf(ROLLING_INTERVAL), appender.rollingInterval)
+            assertEquals(BATCH_SIZE, appender.batchSize)
+            assertEquals(FLUSH_INTERVAL_MS, appender.flushIntervalMs)
+            assertEquals(MAX_QUEUE_SIZE, appender.maxQueueSize)
+            assertEquals(WRITE_CONCERN, appender.writeConcernStr)
+            assertEquals(SHUTDOWN_TIMEOUT_MS, appender.shutdownTimeoutMs)
+        } finally {
+            ctx.stop()
+        }
+    }
+
+    @Test
+    fun `attributes present in the configuration override the defaults`() {
+        val ctx = startLoggerContext(
+            mongoConfiguration(
+                mapOf(
+                    "connectionString" to UNREACHABLE_MONGO,
+                    "database" to "test",
+                    "collection" to "app_logs",
+                    "rollingInterval" to "Hour",
+                    "batchSize" to 50,
+                    "flushIntervalMs" to 250,
+                    "maxQueueSize" to 1000,
+                    "writeConcern" to "MAJORITY",
+                    "shutdownTimeoutMs" to 1500,
+                )
+            )
+        )
+        try {
+            val appender = assertNotNull(ctx.mongoAppender())
+            assertEquals("app_logs", appender.baseCollectionName)
+            assertEquals(RollingInterval.Hour, appender.rollingInterval)
+            assertEquals(50, appender.batchSize)
+            assertEquals(250L, appender.flushIntervalMs)
+            assertEquals(1000, appender.maxQueueSize)
+            assertEquals("MAJORITY", appender.writeConcernStr)
+            assertEquals(1500L, appender.shutdownTimeoutMs)
+        } finally {
+            ctx.stop()
+        }
+    }
+
+    @Test
+    fun `a configuration without a connectionString creates no appender`() {
+        val ctx = startLoggerContext(mongoConfiguration(mapOf("database" to "test")))
+        try {
+            assertNull(ctx.mongoAppender())
+        } finally {
+            ctx.stop()
+        }
+    }
+
+    @Test
+    fun `events evicted by queue overflow are counted as dropped`() {
+        val queueSize = 256
+        val overflow = 100
+        val appender = assertNotNull(
+            MongoDbAppender.newBuilder()
+                .setName("overflow")
+                .setConnectionString(STALLED_MONGO)
+                .setDatabase("test")
+                .setMaxQueueSize(queueSize)
+                .setShutdownTimeoutMs(300)
+                .build()
+        )
+        appender.start()
+        try {
+            repeat(queueSize + overflow) { appender.append(logEvent("event $it")) }
+            assertEquals(overflow.toLong(), appender.droppedEventCount)
+        } finally {
+            appender.stop()
+        }
+        // Mongo never answered, so stop() gave up after its timeout and discarded the full queue:
+        // every event sent is accounted for as dropped.
+        assertEquals((queueSize + overflow).toLong(), appender.droppedEventCount)
+    }
+}

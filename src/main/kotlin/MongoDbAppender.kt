@@ -14,17 +14,24 @@ import io.github.andyruban.mongo.LogEntry
 import io.github.andyruban.mongo.MAX_QUEUE_SIZE
 import io.github.andyruban.mongo.ROLLING_INTERVAL
 import io.github.andyruban.mongo.RollingInterval
+import io.github.andyruban.mongo.SHUTDOWN_TIMEOUT_MS
 import io.github.andyruban.mongo.WRITE_CONCERN
 import io.github.andyruban.helpers.verifyCollectionExists
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import org.apache.logging.log4j.core.Appender
 import org.apache.logging.log4j.core.Core
@@ -32,15 +39,18 @@ import org.apache.logging.log4j.core.Filter
 import org.apache.logging.log4j.core.LogEvent
 import org.apache.logging.log4j.core.appender.AbstractAppender
 import org.apache.logging.log4j.core.config.plugins.Plugin
-import org.apache.logging.log4j.core.config.plugins.PluginAttribute
+import org.apache.logging.log4j.core.config.plugins.PluginBuilderAttribute
+import org.apache.logging.log4j.core.config.plugins.PluginBuilderFactory
 import org.apache.logging.log4j.core.config.plugins.PluginElement
-import org.apache.logging.log4j.core.config.plugins.PluginFactory
+import org.apache.logging.log4j.core.config.plugins.validation.constraints.Required
 import org.bson.codecs.configuration.CodecRegistries
 import org.bson.codecs.pojo.PojoCodecProvider
 import java.util.HashSet
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.random.Random
+import org.apache.logging.log4j.core.util.Builder as Log4jBuilder
 
 @Plugin(
     name = "MongoDbAppender",
@@ -52,12 +62,13 @@ class MongoDbAppender(
     filter: Filter?,
     private val connectionString: String,
     private val databaseName: String,
-    private val baseCollectionName: String,
-    private val rollingInterval: RollingInterval,
-    private val batchSize: Int,
-    private val flushIntervalMs: Long,
-    private val maxQueueSize: Int,
-    private val writeConcernStr: String?
+    internal val baseCollectionName: String,
+    internal val rollingInterval: RollingInterval,
+    internal val batchSize: Int,
+    internal val flushIntervalMs: Long,
+    internal val maxQueueSize: Int,
+    internal val writeConcernStr: String?,
+    internal val shutdownTimeoutMs: Long = SHUTDOWN_TIMEOUT_MS
 ) : AbstractAppender(name, filter, null, true, emptyArray()) {
     private lateinit var client: MongoClient
     private lateinit var database: MongoDatabase
@@ -67,6 +78,9 @@ class MongoDbAppender(
 
     private val dropped = AtomicLong(0)
     private val verifiedCollections = HashSet<String>() // avoid redundant checks
+
+    /** Events that never reached MongoDB: queue overflow, inserts that failed every retry, or a shutdown timeout. */
+    val droppedEventCount: Long get() = dropped.get()
 
 
     override fun start() {
@@ -89,8 +103,10 @@ class MongoDbAppender(
                 .withWriteConcern(parseWriteConcern(writeConcernStr))
 
             channel = Channel(
-                capacity = max(1024, maxQueueSize),
-                onBufferOverflow = BufferOverflow.DROP_OLDEST
+                capacity = maxQueueSize,
+                onBufferOverflow = BufferOverflow.DROP_OLDEST,
+                // Fires for the entry evicted on overflow and for entries discarded by channel.cancel()
+                onUndeliveredElement = { dropped.incrementAndGet() }
             )
 
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -115,31 +131,48 @@ class MongoDbAppender(
             return
         }
 
+        // With DROP_OLDEST this only fails once the channel is closed; overflow is counted by onUndeliveredElement
         val result = channel.trySend(entry)
         if (!result.isSuccess) dropped.incrementAndGet()
     }
 
-    override fun stop() {
+    // Log4j stops appenders through stop(timeout, unit); the no-arg stop() delegates here with a timeout of 0.
+    override fun stop(timeout: Long, timeUnit: TimeUnit): Boolean {
+        setStopping()
+        super.stop(timeout, timeUnit, false)
+        val waitMs = if (timeout > 0) timeUnit.toMillis(timeout) else shutdownTimeoutMs
         try {
             if (this::channel.isInitialized) channel.close()
-            worker?.cancel()
-            worker?.invokeOnCompletion {
-                val lost = dropped.get()
-                if (lost > 0) {
-                    System.err.println("MongoDbAppender dropped $lost log events due to backpressure.")
+            worker?.let { job ->
+                val drained = runBlocking { withTimeoutOrNull(waitMs) { job.join() } } != null
+                if (!drained) {
+                    System.err.println("MongoDbAppender did not drain within ${waitMs}ms; discarding pending events.")
+                    channel.cancel()
+                    job.cancel()
+                    runBlocking { withTimeoutOrNull(1_000L) { job.join() } }
                 }
             }
+            val lost = dropped.get()
+            if (lost > 0) {
+                System.err.println("MongoDbAppender dropped $lost log events.")
+            }
+        } catch (ie: InterruptedException) {
+            Thread.currentThread().interrupt()
+            System.err.println("MongoDbAppender interrupted while stopping; pending events may be lost.")
         } catch (t: Throwable) {
             System.err.println("MongoDbAppender failed to stop cleanly: ${t.message}")
         } finally {
+            if (this::scope.isInitialized) scope.cancel()
             try {
                 if (this::client.isInitialized) client.close()
             } catch (_: Throwable) {
             }
         }
-        super.stop()
+        setStopped()
+        return true
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun runWorker() {
         var currentCollection = RollingInterval.getCollectionName(baseCollectionName, rollingInterval)
         var currentCol: MongoCollection<LogEntry> = database.getCollection(currentCollection)
@@ -186,62 +219,65 @@ class MongoDbAppender(
             }
         }
 
-        while (true) {
-            try {
-                val now = System.nanoTime()
-                val waitMs = ((nextFlushDeadline - now) / 1_000_000L).coerceAtLeast(0L)
+        var closed = false
+        try {
+            while (!closed) {
+                try {
+                    val now = System.nanoTime()
+                    val waitMs = ((nextFlushDeadline - now) / 1_000_000L).coerceAtLeast(0L)
 
-                val result = withTimeoutOrNull(waitMs) {
-                    channel.receiveCatching()
-                }
+                    // select (unlike withTimeoutOrNull around receive) never loses an entry that arrives as the timeout fires
+                    val result = select<ChannelResult<LogEntry>?> {
+                        channel.onReceiveCatching { it }
+                        onTimeout(waitMs) { null }
+                    }
 
-                val entry = result?.getOrNull()
+                    if (result != null) {
+                        if (result.isClosed) closed = true
+                        else currentBatch.add(result.getOrThrow())
+                    }
 
-                if (entry != null) currentBatch.add(entry)
-
-                val now2 = System.nanoTime()
-                val shouldFlush = currentBatch.size >= batchSize || now2 >= nextFlushDeadline
-                if (shouldFlush) {
-                    val targetCollection = RollingInterval.getCollectionName(baseCollectionName, rollingInterval)
-                    if (targetCollection != currentCollection) {
-                        // roll collection
-                        if (currentBatch.isNotEmpty()) {
+                    val now2 = System.nanoTime()
+                    // On close, flush whatever is left instead of waiting for the next deadline
+                    val shouldFlush = closed || currentBatch.size >= batchSize || now2 >= nextFlushDeadline
+                    if (shouldFlush) {
+                        val targetCollection = RollingInterval.getCollectionName(baseCollectionName, rollingInterval)
+                        if (targetCollection != currentCollection) {
+                            // roll collection
+                            if (currentBatch.isNotEmpty()) {
+                                flushBatchResilient(currentCol, currentBatch)
+                                currentBatch = ArrayList(batchSize)
+                            }
+                            currentCollection = targetCollection
+                            if (verifiedCollections.add(currentCollection)) {
+                                runCatching { database.verifyCollectionExists(currentCollection) }
+                                    .onFailure { t ->
+                                        System.err.println(
+                                            "MongoDbAppender collection verify failed (continuing): ${t.message}\n${t.stackTraceToString()}"
+                                        )
+                                    }
+                            }
+                            currentCol = database.getCollection(currentCollection)
+                        } else if (currentBatch.isNotEmpty()) {
                             flushBatchResilient(currentCol, currentBatch)
                             currentBatch = ArrayList(batchSize)
                         }
-                        currentCollection = targetCollection
-                        if (verifiedCollections.add(currentCollection)) {
-                            runCatching { database.verifyCollectionExists(currentCollection) }
-                                .onFailure { t ->
-                                    System.err.println(
-                                        "MongoDbAppender collection verify failed (continuing): ${t.message}\n${t.stackTraceToString()}"
-                                    )
-                                }
-                        }
-                        currentCol = database.getCollection(currentCollection)
-                    } else if (currentBatch.isNotEmpty()) {
-                        flushBatchResilient(currentCol, currentBatch)
-                        currentBatch = ArrayList(batchSize)
+                        nextFlushDeadline = now2 + flushIntervalNs
                     }
-                    nextFlushDeadline = now2 + flushIntervalNs
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    System.err.println("MongoDbAppender worker loop error (continuing): ${t.message}\n${t.stackTraceToString()}")
                 }
-
-                if (result?.isClosed == true && currentBatch.isEmpty()) break
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                System.err.println("MongoDbAppender worker loop error (continuing): ${t.message}\n${t.stackTraceToString()}")
             }
-        }
 
-        try {
             if (currentBatch.isNotEmpty()) flushBatchResilient(currentCol, currentBatch)
+        } catch (ce: CancellationException) {
+            // stop() timed out: the batch in hand never reached Mongo
+            dropped.addAndGet(currentBatch.size.toLong())
+            throw ce
         } catch (t: Throwable) {
             System.err.println("MongoDbAppender final flush failed: ${t.message}\n${t.stackTraceToString()}")
-        }
-        val lost = dropped.get()
-        if (lost > 0) {
-            System.err.println("MongoDbAppender dropped $lost log events due to backpressure.")
         }
     }
 
@@ -256,22 +292,78 @@ class MongoDbAppender(
         }
     }
 
-    companion object {
-        @PluginFactory
-        @JvmStatic
-        fun create(
-            @PluginAttribute("name") name: String?,
-            @PluginAttribute("connectionString") connectionString: String,
-            @PluginAttribute("database") database: String,
-            @PluginAttribute("collection") collection: String = DEFAULT_COLLECTION_NAME,
-            @PluginAttribute("rollingInterval") rollingInterval: String = ROLLING_INTERVAL,
-            @PluginAttribute("batchSize") batchSize: Int = BATCH_SIZE,
-            @PluginAttribute("flushIntervalMs") flushIntervalMs: Long = FLUSH_INTERVAL_MS,
-            @PluginAttribute("maxQueueSize") maxQueueSize: Int = MAX_QUEUE_SIZE,
-            @PluginAttribute("writeConcern") writeConcern: String? = WRITE_CONCERN,
-            @PluginElement("Filter") filter: Filter?
-        ): MongoDbAppender? {
-            if (name.isNullOrBlank()) return null
+    /**
+     * Log4j injects only the attributes present in the configuration and leaves the other fields alone,
+     * so the initializers below are the real defaults (a @PluginFactory with Kotlin default arguments
+     * receives 0/null for missing attributes instead).
+     */
+    class Builder : Log4jBuilder<MongoDbAppender> {
+        @field:PluginBuilderAttribute
+        @field:Required(message = "No name provided for MongoDbAppender")
+        @JvmField
+        var name: String? = null
+
+        @field:PluginBuilderAttribute(sensitive = true)
+        @field:Required(message = "No connectionString provided for MongoDbAppender")
+        @JvmField
+        var connectionString: String? = null
+
+        @field:PluginBuilderAttribute
+        @field:Required(message = "No database provided for MongoDbAppender")
+        @JvmField
+        var database: String? = null
+
+        @field:PluginBuilderAttribute
+        @JvmField
+        var collection: String = DEFAULT_COLLECTION_NAME
+
+        @field:PluginBuilderAttribute
+        @JvmField
+        var rollingInterval: String = ROLLING_INTERVAL
+
+        @field:PluginBuilderAttribute
+        @JvmField
+        var batchSize: Int = BATCH_SIZE
+
+        @field:PluginBuilderAttribute
+        @JvmField
+        var flushIntervalMs: Long = FLUSH_INTERVAL_MS
+
+        @field:PluginBuilderAttribute
+        @JvmField
+        var maxQueueSize: Int = MAX_QUEUE_SIZE
+
+        @field:PluginBuilderAttribute
+        @JvmField
+        var writeConcern: String = WRITE_CONCERN
+
+        @field:PluginBuilderAttribute
+        @JvmField
+        var shutdownTimeoutMs: Long = SHUTDOWN_TIMEOUT_MS
+
+        @field:PluginElement("Filter")
+        @JvmField
+        var filter: Filter? = null
+
+        // Log4j's annotation processor requires a public setX returning the builder for every attribute;
+        // @JvmField above keeps Kotlin from generating a conflicting void setX.
+        fun setName(value: String?) = apply { name = value }
+        fun setConnectionString(value: String?) = apply { connectionString = value }
+        fun setDatabase(value: String?) = apply { database = value }
+        fun setCollection(value: String) = apply { collection = value }
+        fun setRollingInterval(value: String) = apply { rollingInterval = value }
+        fun setBatchSize(value: Int) = apply { batchSize = value }
+        fun setFlushIntervalMs(value: Long) = apply { flushIntervalMs = value }
+        fun setMaxQueueSize(value: Int) = apply { maxQueueSize = value }
+        fun setWriteConcern(value: String) = apply { writeConcern = value }
+        fun setShutdownTimeoutMs(value: Long) = apply { shutdownTimeoutMs = value }
+        fun setFilter(value: Filter?) = apply { filter = value }
+
+        override fun build(): MongoDbAppender? {
+            val name = name
+            val connectionString = connectionString
+            val database = database
+            if (name.isNullOrBlank() || connectionString.isNullOrBlank() || database.isNullOrBlank()) return null
             val interval = runCatching { RollingInterval.valueOf(rollingInterval) }.getOrDefault(RollingInterval.Day)
             return MongoDbAppender(
                 name = name,
@@ -283,8 +375,15 @@ class MongoDbAppender(
                 batchSize = max(1, batchSize),
                 flushIntervalMs = max(1, flushIntervalMs),
                 maxQueueSize = max(256, maxQueueSize),
-                writeConcernStr = writeConcern
+                writeConcernStr = writeConcern,
+                shutdownTimeoutMs = max(0, shutdownTimeoutMs)
             )
         }
+    }
+
+    companion object {
+        @PluginBuilderFactory
+        @JvmStatic
+        fun newBuilder(): Builder = Builder()
     }
 }
