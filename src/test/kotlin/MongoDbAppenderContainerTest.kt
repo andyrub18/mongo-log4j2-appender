@@ -194,6 +194,26 @@ class MongoDbAppenderContainerTest {
         assertFalse(found.single().get("properties", Document::class.java).toJson().contains("s3cret"))
     }
 
+    @Test
+    fun `the class is in loggerName, and source is stored only with includeLocation`() {
+        fun logOneEvent(collection: String, extra: Map<String, Any>): Document {
+            val ctx = startLoggerContext(mongoConfiguration(attributes(collection) + extra))
+            // A per-class logger, as LogManager.getLogger() or a reified logger<T>() creates
+            ctx.getLogger(MongoDbAppenderContainerTest::class.java).info("hello")
+            ctx.stop()
+            return firstLog(collection)
+        }
+
+        val default = logOneEvent(uniqueCollection("no_location"), emptyMap())
+        assertEquals(MongoDbAppenderContainerTest::class.java.name, default.getString("loggerName"))
+        assertFalse(default.containsKey("source"), "source should be left out: ${default.toJson()}")
+
+        val located = logOneEvent(uniqueCollection("location"), mapOf("includeLocation" to true))
+        val source = located.get("source", Document::class.java)
+        assertEquals(MongoDbAppenderContainerTest::class.java.name, source.getString("className"))
+        assertTrue(source.getInteger("lineNumber") > 0)
+    }
+
     private fun uniqueCollection(prefix: String) = "${prefix}_${System.nanoTime()}"
 
     private fun <T> withDatabase(block: suspend (MongoDatabase) -> T): T = runBlocking {

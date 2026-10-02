@@ -11,3 +11,5 @@ const val SHUTDOWN_TIMEOUT_MS = 10_000L
 const val TIME_ZONE = "UTC"
 const val SERIALIZE_OBJECTS = true
 const val EXCLUDE_FIELDS = ""
+// Off: the class is already in loggerName, and location costs a stack walk per event on the logging thread
+const val INCLUDE_LOCATION = false

@@ -3,6 +3,7 @@ package io.github.andyruban
 import io.github.andyruban.mongo.BATCH_SIZE
 import io.github.andyruban.mongo.DEFAULT_COLLECTION_NAME
 import io.github.andyruban.mongo.FLUSH_INTERVAL_MS
+import io.github.andyruban.mongo.INCLUDE_LOCATION
 import io.github.andyruban.mongo.MAX_QUEUE_SIZE
 import io.github.andyruban.mongo.ROLLING_INTERVAL
 import io.github.andyruban.mongo.RollingInterval
@@ -43,6 +44,7 @@ class MongoDbAppenderTest {
             assertEquals(TimeZone.of(TIME_ZONE), appender.timeZone)
             assertEquals(SERIALIZE_OBJECTS, appender.serializeObjects)
             assertEquals(emptyList(), appender.excludeFields)
+            assertEquals(INCLUDE_LOCATION, appender.includeLocation)
         } finally {
             ctx.stop()
         }
@@ -65,6 +67,7 @@ class MongoDbAppenderTest {
                     "timeZone" to "America/Port-au-Prince",
                     "serializeObjects" to false,
                     "excludeFields" to " password , *token ",
+                    "includeLocation" to true,
                 )
             )
         )
@@ -80,6 +83,7 @@ class MongoDbAppenderTest {
             assertEquals(TimeZone.of("America/Port-au-Prince"), appender.timeZone)
             assertEquals(false, appender.serializeObjects)
             assertEquals(listOf("password", "*token"), appender.excludeFields)
+            assertEquals(true, appender.includeLocation)
         } finally {
             ctx.stop()
         }

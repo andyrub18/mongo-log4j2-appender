@@ -13,9 +13,13 @@ import org.bson.BsonBoolean
 import org.bson.BsonDocument
 import org.bson.BsonString
 import org.bson.BsonValue
+import org.apache.logging.log4j.core.LogEvent
 import org.junit.jupiter.api.Test
+import java.lang.reflect.Proxy
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 // internal = public on the JVM, so the reflective mapping is allowed to read the properties
@@ -96,6 +100,25 @@ class LogEntryMappingTest {
 
         assertEquals(setOf("user"), entry.properties.keys)
         assertEquals(setOf("requestId"), entry.contextMap.keys)
+    }
+
+    @Test
+    fun `the caller location is only read when includeLocation is on`() {
+        val real = logEvent("hello")
+        var sourceCalls = 0
+        // getSource() is what triggers Log4j's per-event stack walk, so count calls to it
+        val counting = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(LogEvent::class.java)) { _, method, args ->
+            if (method.name == "getSource") sourceCalls++
+            method.invoke(real, *(args ?: emptyArray()))
+        } as LogEvent
+
+        val withoutLocation = LogEntry.fromLogEvent(counting)
+        assertEquals(0, sourceCalls)
+        assertNull(withoutLocation.source)
+
+        val withLocation = LogEntry.fromLogEvent(counting, includeLocation = true)
+        assertTrue(sourceCalls > 0)
+        assertNotNull(withLocation.source)
     }
 
     @Test

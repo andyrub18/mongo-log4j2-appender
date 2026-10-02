@@ -19,6 +19,7 @@ import com.mongodb.kotlin.client.coroutine.MongoDatabase
 import io.github.andyruban.mongo.BATCH_SIZE
 import io.github.andyruban.mongo.DEFAULT_COLLECTION_NAME
 import io.github.andyruban.mongo.FLUSH_INTERVAL_MS
+import io.github.andyruban.mongo.INCLUDE_LOCATION
 import io.github.andyruban.mongo.LogEntry
 import io.github.andyruban.mongo.MAX_QUEUE_SIZE
 import io.github.andyruban.mongo.ROLLING_INTERVAL
@@ -86,7 +87,8 @@ class MongoDbAppender(
     internal val shutdownTimeoutMs: Long = SHUTDOWN_TIMEOUT_MS,
     internal val timeZone: TimeZone = TimeZone.UTC,
     internal val serializeObjects: Boolean = SERIALIZE_OBJECTS,
-    internal val excludeFields: List<String> = emptyList()
+    internal val excludeFields: List<String> = emptyList(),
+    internal val includeLocation: Boolean = INCLUDE_LOCATION
 ) : AbstractAppender(name, filter, null, true, emptyArray()) {
     private lateinit var client: MongoClient
     private lateinit var database: MongoDatabase
@@ -144,7 +146,7 @@ class MongoDbAppender(
         if(!this::channel.isInitialized) return
 
         val entry = try {
-            LogEntry.fromLogEvent(event, mapping)
+            LogEntry.fromLogEvent(event, mapping, includeLocation)
         } catch (t: Throwable) {
             System.err.println(
                 "MongoDbAppender mapping error (dropping event): ${t.message}\n${t.stackTraceToString()}"
@@ -425,6 +427,15 @@ class MongoDbAppender(
         @JvmField
         var excludeFields: String = EXCLUDE_FIELDS
 
+        /**
+         * Store the caller's class, method, file and line under `source`. Off by default: loggerName already
+         * holds the class for per-class loggers, and for synchronous loggers Log4j finds the location by
+         * walking the stack on the logging thread for every event.
+         */
+        @field:PluginBuilderAttribute
+        @JvmField
+        var includeLocation: Boolean = INCLUDE_LOCATION
+
         @field:PluginElement("Filter")
         @JvmField
         var filter: Filter? = null
@@ -444,6 +455,7 @@ class MongoDbAppender(
         fun setTimeZone(value: String) = apply { timeZone = value }
         fun setSerializeObjects(value: Boolean) = apply { serializeObjects = value }
         fun setExcludeFields(value: String) = apply { excludeFields = value }
+        fun setIncludeLocation(value: Boolean) = apply { includeLocation = value }
         fun setFilter(value: Filter?) = apply { filter = value }
 
         override fun build(): MongoDbAppender? {
@@ -471,7 +483,8 @@ class MongoDbAppender(
                 shutdownTimeoutMs = max(0, shutdownTimeoutMs),
                 timeZone = zone,
                 serializeObjects = serializeObjects,
-                excludeFields = excludeFields.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                excludeFields = excludeFields.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                includeLocation = includeLocation
             )
         }
     }

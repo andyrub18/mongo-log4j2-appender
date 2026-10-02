@@ -29,7 +29,8 @@ data class LogEntry(
     val threadId: Long,
     val threadPriority: Int,
     val marker: String?,
-    val source: BsonDocument,
+    // Null (left out of the stored document) unless the appender has includeLocation="true"
+    val source: BsonDocument?,
     val contextMap: BsonDocument,
     val renderedMessage: String,
     val properties: BsonDocument,
@@ -53,7 +54,16 @@ data class LogEntry(
                 BsonString("<mapping-error:${t::class.simpleName ?: "Throwable"}>")
             }
 
-        internal fun fromLogEvent(event: LogEvent, mapping: BsonMapping = BsonMapping.DEFAULT): LogEntry {
+        /**
+         * @param includeLocation read the caller's location (class, method, file, line). For synchronous
+         *   loggers Log4j computes it on demand by walking the stack, on the logging thread, for every event;
+         *   when false the event's source is never touched and `source` is left out of the document.
+         */
+        internal fun fromLogEvent(
+            event: LogEvent,
+            mapping: BsonMapping = BsonMapping.DEFAULT,
+            includeLocation: Boolean = INCLUDE_LOCATION
+        ): LogEntry {
             return try {
                 val ts = safeOr(
                     default = { Clock.System.now().toBsonValueSafe() as BsonDateTime }
@@ -61,7 +71,7 @@ data class LogEntry(
                     Instant.fromEpochMilliseconds(event.timeMillis).toBsonValueSafe() as BsonDateTime
                 }
 
-                val src = safeOr(default = { BsonDocument() }) {
+                val src = if (!includeLocation) null else safeOr(default = { BsonDocument() }) {
                     BsonDocument()
                         .append("className", event.source?.className.toBsonValueSafe())
                         .append("methodName", event.source?.methodName.toBsonValueSafe())
@@ -163,7 +173,7 @@ data class LogEntry(
                     threadId = event.threadId,
                     threadPriority = event.threadPriority,
                     marker = event.marker?.name,
-                    source = BsonDocument(),
+                    source = null,
                     contextMap = BsonDocument(),
                     renderedMessage = safeOr(default = { "<format-error>" }) { event.message.formattedMessage },
                     properties = BsonDocument().append(
