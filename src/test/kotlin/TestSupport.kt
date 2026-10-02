@@ -4,10 +4,13 @@ import org.apache.logging.log4j.Level
 import org.apache.logging.log4j.core.LogEvent
 import org.apache.logging.log4j.core.LoggerContext
 import org.apache.logging.log4j.core.config.Configuration
+import org.apache.logging.log4j.core.config.ConfigurationSource
 import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilderFactory
+import org.apache.logging.log4j.core.config.xml.XmlConfiguration
 import org.apache.logging.log4j.core.impl.Log4jLogEvent
 import org.apache.logging.log4j.message.Message
 import org.apache.logging.log4j.message.SimpleMessage
+import java.io.ByteArrayInputStream
 import java.util.UUID
 
 internal const val APPENDER_NAME = "mongo"
@@ -31,8 +34,15 @@ internal fun mongoConfiguration(attributes: Map<String, Any>): Configuration {
 internal fun startLoggerContext(configuration: Configuration): LoggerContext =
     LoggerContext("test-${UUID.randomUUID()}").also { it.start(configuration) }
 
-internal fun LoggerContext.mongoAppender(): MongoDbAppender? =
-    configuration.getAppender<MongoDbAppender>(APPENDER_NAME)
+/** Parses [xml] exactly as Log4j parses a log4j2.xml file. */
+internal fun startLoggerContextFromXml(xml: String): LoggerContext {
+    val ctx = LoggerContext("test-${UUID.randomUUID()}")
+    ctx.start(XmlConfiguration(ctx, ConfigurationSource(ByteArrayInputStream(xml.trimIndent().toByteArray()))))
+    return ctx
+}
+
+internal fun LoggerContext.mongoAppender(name: String = APPENDER_NAME): MongoDbAppender? =
+    configuration.getAppender<MongoDbAppender>(name)
 
 internal fun logEvent(message: String): LogEvent = logEvent(SimpleMessage(message))
 
