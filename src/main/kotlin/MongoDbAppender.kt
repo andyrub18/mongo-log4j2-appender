@@ -1,8 +1,11 @@
 ﻿package io.github.andyruban
 
 import com.mongodb.ConnectionString
+import com.mongodb.ErrorCategory
+import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoClientSettings
 import com.mongodb.WriteConcern
+import com.mongodb.bulk.BulkWriteError
 import com.mongodb.client.model.InsertManyOptions
 import com.mongodb.kotlin.client.coroutine.MongoClient
 import com.mongodb.kotlin.client.coroutine.MongoCollection
@@ -79,7 +82,10 @@ class MongoDbAppender(
     private val dropped = AtomicLong(0)
     private val verifiedCollections = HashSet<String>() // avoid redundant checks
 
-    /** Events that never reached MongoDB: queue overflow, inserts that failed every retry, or a shutdown timeout. */
+    /**
+     * Events that never reached MongoDB: queue overflow, documents the server rejected, inserts that failed
+     * every retry, or a shutdown timeout.
+     */
     val droppedEventCount: Long get() = dropped.get()
 
 
@@ -190,35 +196,6 @@ class MongoDbAppender(
         val flushIntervalNs = flushIntervalMs * 1_000_000L
         var nextFlushDeadline = System.nanoTime() + flushIntervalNs
 
-        suspend fun flushBatchResilient(col: MongoCollection<LogEntry>, batch: List<LogEntry>) {
-            if (batch.isEmpty()) return
-            var attempt = 0
-            var delayMs = 100L
-            while (true) {
-                try {
-                    col.insertMany(batch, InsertManyOptions().ordered(false))
-                    return
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    attempt++
-                    if (attempt >= 5) {
-                        dropped.addAndGet(batch.size.toLong())
-                        System.err.println(
-                            "MongoDbAppender insert failed after $attempt attempts; dropping ${batch.size} events. " +
-                                    "Cause: ${t.message}\n${t.stackTraceToString()}"
-                        )
-                        return
-                    }
-                    val jitter = (delayMs * 0.2 * Random.nextDouble()).toLong()
-                    val sleep = (delayMs + jitter).coerceAtMost(5_000L)
-                    System.err.println("MongoDbAppender insert retry #$attempt in ${sleep}ms: ${t.message}")
-                    delay(sleep)
-                    delayMs = (delayMs * 2).coerceAtMost(5_000L)
-                }
-            }
-        }
-
         var closed = false
         try {
             while (!closed) {
@@ -280,6 +257,58 @@ class MongoDbAppender(
             System.err.println("MongoDbAppender final flush failed: ${t.message}\n${t.stackTraceToString()}")
         }
     }
+
+    /**
+     * Inserts [batch], retrying only failures whose outcome is unknown (network errors, timeouts).
+     * Re-sending is safe: entries carry their own _id, so a document an earlier attempt already stored
+     * comes back as a duplicate-key error and counts as written.
+     */
+    internal suspend fun flushBatchResilient(col: MongoCollection<LogEntry>, batch: List<LogEntry>) {
+        if (batch.isEmpty()) return
+        var attempt = 0
+        var delayMs = 100L
+        while (true) {
+            try {
+                col.insertMany(batch, InsertManyOptions().ordered(false))
+                return
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: MongoBulkWriteException) {
+                // The server answered for every document: those without a write error are stored, and a
+                // per-document error (validation, size, ...) would fail the same way on every retry
+                val rejected = e.writeErrors.filterNot { it.isDuplicateId() }
+                if (rejected.isNotEmpty()) {
+                    dropped.addAndGet(rejected.size.toLong())
+                    System.err.println(
+                        "MongoDbAppender: server rejected ${rejected.size} of ${batch.size} events (not retried). " +
+                                "First error: ${rejected.first().message}"
+                    )
+                }
+                e.writeConcernError?.let {
+                    System.err.println("MongoDbAppender: events stored but write concern not satisfied: ${it.message}")
+                }
+                return
+            } catch (t: Throwable) {
+                attempt++
+                if (attempt >= 5) {
+                    dropped.addAndGet(batch.size.toLong())
+                    System.err.println(
+                        "MongoDbAppender insert failed after $attempt attempts; dropping ${batch.size} events. " +
+                                "Cause: ${t.message}\n${t.stackTraceToString()}"
+                    )
+                    return
+                }
+                val jitter = (delayMs * 0.2 * Random.nextDouble()).toLong()
+                val sleep = (delayMs + jitter).coerceAtMost(5_000L)
+                System.err.println("MongoDbAppender insert retry #$attempt in ${sleep}ms: ${t.message}")
+                delay(sleep)
+                delayMs = (delayMs * 2).coerceAtMost(5_000L)
+            }
+        }
+    }
+
+    private fun BulkWriteError.isDuplicateId() =
+        ErrorCategory.fromErrorCode(code) == ErrorCategory.DUPLICATE_KEY && message.contains("_id_")
 
     private fun parseWriteConcern(value: String?): WriteConcern {
         return when (value?.trim()?.uppercase()) {

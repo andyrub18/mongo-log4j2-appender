@@ -1,6 +1,12 @@
 package io.github.andyruban
 
+import com.mongodb.client.model.CreateCollectionOptions
+import com.mongodb.client.model.Filters
+import com.mongodb.client.model.ValidationOptions
 import com.mongodb.kotlin.client.coroutine.MongoClient
+import com.mongodb.kotlin.client.coroutine.MongoDatabase
+import io.github.andyruban.mongo.LogEntry
+import io.github.andyruban.mongo.RollingInterval
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -20,9 +26,10 @@ private const val DATABASE = "appender_test"
 class MongoDbAppenderContainerTest {
 
     companion object {
+        // Single-node replica set, like a production deployment (Testcontainers 2 defaults to standalone)
         @Container
         @JvmField
-        val mongo = MongoDBContainer("mongo:8")
+        val mongo: MongoDBContainer = MongoDBContainer("mongo:8").withReplicaSet()
     }
 
     private fun attributes(collection: String) = mapOf(
@@ -71,23 +78,86 @@ class MongoDbAppenderContainerTest {
         }
     }
 
-    private fun uniqueCollection(prefix: String) = "${prefix}_${System.nanoTime()}"
-
-    /** Sums every rolled collection (name_yyyyMMdd...) so a test crossing midnight still counts correctly. */
-    private fun countLogs(collection: String): Long = runBlocking {
-        MongoClient.create(mongo.connectionString).use { client ->
-            val db = client.getDatabase(DATABASE)
-            db.listCollectionNames().toList()
-                .filter { it.startsWith("${collection}_") }
-                .sumOf { db.getCollection<Document>(it).countDocuments() }
+    @Test
+    fun `events the server rejects are dropped once instead of retried into duplicates`() {
+        val collection = uniqueCollection("rejected")
+        // A validator that refuses some documents: a per-document failure that no retry can fix
+        withDatabase { db ->
+            db.createCollection(
+                RollingInterval.getCollectionName(collection, RollingInterval.Year),
+                CreateCollectionOptions().validationOptions(
+                    ValidationOptions().validator(Filters.not(Filters.regex("renderedMessage", "^poison")))
+                )
+            )
         }
+        val ctx = startLoggerContext(mongoConfiguration(attributes(collection) + ("rollingInterval" to "Year")))
+        val appender = assertNotNull(ctx.mongoAppender())
+        val logger = ctx.getLogger("rejected")
+
+        repeat(10) { logger.info("event {}", it) }
+        repeat(2) { logger.info("poison {}", it) }
+        ctx.stop()
+
+        assertEquals(10, countLogs(collection))
+        assertEquals(2, appender.droppedEventCount)
     }
 
-    private fun firstLog(collection: String): Document = runBlocking {
-        MongoClient.create(mongo.connectionString).use { client ->
-            val db = client.getDatabase(DATABASE)
-            val name = db.listCollectionNames().toList().first { it.startsWith("${collection}_") }
-            db.getCollection<Document>(name).find().first()
+    @Test
+    fun `a batch stored despite a write concern error is not written again`() {
+        val collection = uniqueCollection("write_concern")
+        // The container is a single-node replica set: w:2 can never be satisfied, but the primary
+        // still stores the documents before reporting the write concern error
+        val ctx = startLoggerContext(mongoConfiguration(attributes(collection) + ("writeConcern" to "W2")))
+        val appender = assertNotNull(ctx.mongoAppender())
+
+        repeat(30) { ctx.getLogger("write-concern").info("event {}", it) }
+        ctx.stop()
+
+        assertEquals(30, countLogs(collection))
+        assertEquals(0, appender.droppedEventCount)
+    }
+
+    @Test
+    fun `re-sending a batch the server already stored does not duplicate it`() {
+        val collection = uniqueCollection("resend")
+        val appender = assertNotNull(
+            MongoDbAppender.newBuilder()
+                .setName("resend")
+                .setConnectionString(mongo.connectionString)
+                .setDatabase(DATABASE)
+                .build()
+        )
+        val entries = List(20) { LogEntry.fromLogEvent(logEvent("event $it")) }
+
+        withDatabase { db ->
+            val col = db.getCollection<LogEntry>(collection)
+            appender.flushBatchResilient(col, entries)
+            // What a retry does after a network error hid the first attempt's success
+            appender.flushBatchResilient(col, entries)
         }
+
+        val storedIds = withDatabase { db ->
+            db.getCollection<Document>(collection).find().toList().map { it.getObjectId("_id") }
+        }
+        assertEquals(entries.map { it.id }.sorted(), storedIds.sorted())
+        assertEquals(0, appender.droppedEventCount)
+    }
+
+    private fun uniqueCollection(prefix: String) = "${prefix}_${System.nanoTime()}"
+
+    private fun <T> withDatabase(block: suspend (MongoDatabase) -> T): T = runBlocking {
+        MongoClient.create(mongo.connectionString).use { client -> block(client.getDatabase(DATABASE)) }
+    }
+
+    /** Sums every rolled collection (name_yyyyMMdd...) so a test crossing midnight still counts correctly. */
+    private fun countLogs(collection: String): Long = withDatabase { db ->
+        db.listCollectionNames().toList()
+            .filter { it.startsWith("${collection}_") }
+            .sumOf { db.getCollection<Document>(it).countDocuments() }
+    }
+
+    private fun firstLog(collection: String): Document = withDatabase { db ->
+        val name = db.listCollectionNames().toList().first { it.startsWith("${collection}_") }
+        db.getCollection<Document>(name).find().first()
     }
 }

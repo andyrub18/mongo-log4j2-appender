@@ -10,15 +10,16 @@ import org.apache.logging.log4j.message.StructuredDataMessage
 import org.apache.logging.log4j.status.StatusLogger
 import org.bson.*
 import org.bson.codecs.pojo.annotations.BsonId
-import org.bson.codecs.pojo.annotations.BsonRepresentation
+import org.bson.types.ObjectId
 import kotlin.collections.iterator
 import kotlin.time.Clock
 import kotlin.time.Instant
 
 data class LogEntry(
+    // Assigned here rather than by the driver at encode time, so re-sending a batch whose first attempt
+    // landed hits a duplicate _id instead of storing every event twice
     @param:BsonId
-    @param:BsonRepresentation(BsonType.OBJECT_ID)
-    val id: String? = null,
+    val id: ObjectId = ObjectId(),
     val utcTimestamp: BsonDateTime,
     val level: String,
     val loggerName: String,
