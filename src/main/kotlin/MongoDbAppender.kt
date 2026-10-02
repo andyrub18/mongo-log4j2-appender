@@ -61,8 +61,6 @@ import org.apache.logging.log4j.core.config.plugins.PluginBuilderFactory
 import org.apache.logging.log4j.core.config.plugins.PluginElement
 import org.apache.logging.log4j.core.config.plugins.validation.constraints.Required
 import org.apache.logging.log4j.status.StatusLogger
-import org.bson.codecs.configuration.CodecRegistries
-import org.bson.codecs.pojo.PojoCodecProvider
 import java.util.HashSet
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -112,21 +110,15 @@ class MongoDbAppender(
 
     override fun start() {
         try {
-            val pojoCodecProvider = PojoCodecProvider.builder().automatic(true).build()
-            val codecRegistry = CodecRegistries.fromRegistries(
-                MongoClientSettings.getDefaultCodecRegistry(),
-                CodecRegistries.fromProviders(pojoCodecProvider)
-            )
-
+            // The driver's default codecs are enough: its Kotlin data class codec encodes LogEntry, and every
+            // logged value is already converted to BSON by the time it gets there
             val settings = MongoClientSettings.builder()
                 .applyConnectionString(ConnectionString(connectionString))
-                .codecRegistry(codecRegistry)
                 .build()
 
             client = MongoClient.create(settings)
             database = client
                 .getDatabase(databaseName)
-                .withCodecRegistry(codecRegistry)
                 .withWriteConcern(parseWriteConcern(writeConcernStr))
 
             channel = Channel(
