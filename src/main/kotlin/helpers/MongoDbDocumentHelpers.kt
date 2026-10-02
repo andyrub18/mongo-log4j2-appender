@@ -1,5 +1,6 @@
 ﻿package io.github.andyruban.helpers
 
+import io.github.andyruban.mongo.SERIALIZE_OBJECTS
 import kotlinx.datetime.*
 import kotlinx.datetime.TimeZone
 import org.bson.*
@@ -21,14 +22,49 @@ import kotlin.time.Instant
 /** Nesting levels converted before falling back to toString(); bounds cycles and very large object graphs. */
 internal const val MAX_NESTING_DEPTH = 8
 
-private fun toBsonArray(items: Iterable<*>, serializeObjects: Boolean, depth: Int): BsonArray =
+/**
+ * How logged values become BSON; built once per appender.
+ *
+ * @param serializeObjects store objects without a dedicated mapping field by field (true) or as toString()
+ * @param excludeFields field names left out of every stored document, at any depth. Case-insensitive;
+ *   `*` matches any characters, so `*token` also drops `apiToken` and `sessionToken`.
+ */
+internal class BsonMapping(
+    val serializeObjects: Boolean = SERIALIZE_OBJECTS,
+    excludeFields: Collection<String> = emptyList()
+) {
+    private val exactNames = excludeFields.filterNot { '*' in it }.map { it.lowercase() }.toHashSet()
+    private val patterns = excludeFields.filter { '*' in it }.map { field ->
+        Regex(field.split('*').joinToString(".*") { Regex.escape(it) }, RegexOption.IGNORE_CASE)
+    }
+    val hasExclusions = exactNames.isNotEmpty() || patterns.isNotEmpty()
+
+    fun isExcluded(name: String): Boolean =
+        hasExclusions && (name.lowercase() in exactNames || patterns.any { it.matches(name) })
+
+    companion object {
+        val DEFAULT = BsonMapping()
+    }
+}
+
+/** Drops excluded fields from BSON that arrives ready-made (a logged BsonDocument, a JSON message). */
+internal fun BsonValue.withoutExcludedFields(mapping: BsonMapping): BsonValue = when {
+    !mapping.hasExclusions -> this
+    isDocument -> BsonDocument().also { out ->
+        for ((k, v) in asDocument()) if (!mapping.isExcluded(k)) out.append(k, v.withoutExcludedFields(mapping))
+    }
+    isArray -> BsonArray(asArray().map { it.withoutExcludedFields(mapping) })
+    else -> this
+}
+
+private fun toBsonArray(items: Iterable<*>, mapping: BsonMapping, depth: Int): BsonArray =
     BsonArray().also { arr ->
-        for (item in items) arr.add(item.toBsonValue(serializeObjects, depth + 1))
+        for (item in items) arr.add(item.toBsonValue(mapping, depth + 1))
     }
 
-private fun toBsonArray(items: Array<*>, serializeObjects: Boolean, depth: Int): BsonArray =
+private fun toBsonArray(items: Array<*>, mapping: BsonMapping, depth: Int): BsonArray =
     BsonArray().also { arr ->
-        for (item in items) arr.add(item.toBsonValue(serializeObjects, depth + 1))
+        for (item in items) arr.add(item.toBsonValue(mapping, depth + 1))
     }
 
 // Past the depth limit a container is stored as its string form instead of being walked further
@@ -51,27 +87,30 @@ internal fun String?.sanitizeElementName(): String {
 }
 
 /**
- * Converts a logged value to BSON. Objects without a dedicated mapping are stored as toString(), unless
- * [serializeObjects] is set, in which case their public properties are stored field by field.
+ * Converts a logged value to BSON. Objects without a dedicated mapping are stored field by field (their
+ * public properties) unless [BsonMapping.serializeObjects] is off, in which case they are stored as
+ * toString(). Fields matching [BsonMapping.isExcluded] are left out at every level.
  */
-internal fun Any?.toBsonValue(serializeObjects: Boolean = false, depth: Int = 0): BsonValue =
+internal fun Any?.toBsonValue(mapping: BsonMapping = BsonMapping.DEFAULT, depth: Int = 0): BsonValue =
     when (this) {
         null -> BsonNull.VALUE
 
         // Already BSON
-        is BsonValue -> this
+        is BsonValue -> withoutExcludedFields(mapping)
 
         // Maps and collections
         is Map<*, *> -> nested(depth) {
             BsonDocument().also { doc ->
                 for ((k, v) in this) {
-                    doc.append(k.toString().sanitizeElementName(), v.toBsonValue(serializeObjects, depth + 1))
+                    val key = k.toString()
+                    if (mapping.isExcluded(key)) continue
+                    doc.append(key.sanitizeElementName(), v.toBsonValue(mapping, depth + 1))
                 }
             }
         }
 
-        is Collection<*> -> nested(depth) { toBsonArray(this, serializeObjects, depth) }
-        is Array<*> -> nested(depth) { toBsonArray(this, serializeObjects, depth) }
+        is Collection<*> -> nested(depth) { toBsonArray(this, mapping, depth) }
+        is Array<*> -> nested(depth) { toBsonArray(this, mapping, depth) }
 
         // Primitive arrays and binary
         is ByteArray -> BsonBinary(this)
@@ -136,8 +175,8 @@ internal fun Any?.toBsonValue(serializeObjects: Boolean = false, depth: Int = 0)
 
         is Comparable<*> -> BsonString(this.toString()) // Fallback for other comparable types
 
-        // Kotlin data classes and general POJOs: field by field only when opted in
-        else -> if (!serializeObjects) BsonString(toString()) else nested(depth) {
+        // Kotlin data classes and general POJOs: field by field unless turned off
+        else -> if (!mapping.serializeObjects) BsonString(toString()) else nested(depth) {
             BsonDocument().also { doc ->
                 val props = propertyCache.getOrPut(this::class) {
                     this::class.memberProperties
@@ -152,6 +191,8 @@ internal fun Any?.toBsonValue(serializeObjects: Boolean = false, depth: Int = 0)
                 }
 
                 for (p in props) {
+                    // Checked before the getter runs, so an excluded property is never even read
+                    if (mapping.isExcluded(p.name)) continue
                     val v = try {
                         p.get(this)
                     } catch (_: Throwable) {
@@ -159,7 +200,7 @@ internal fun Any?.toBsonValue(serializeObjects: Boolean = false, depth: Int = 0)
                     }
 
                     if (v != null)
-                        doc.append(p.name.sanitizeElementName(), v.toBsonValue(serializeObjects, depth + 1))
+                        doc.append(p.name.sanitizeElementName(), v.toBsonValue(mapping, depth + 1))
                 }
             }
         }

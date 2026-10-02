@@ -9,4 +9,5 @@ const val WRITE_CONCERN = "W1"
 const val SHUTDOWN_TIMEOUT_MS = 10_000L
 // Zone used to name rolled collections (logs_20261002); timestamps inside documents are always UTC
 const val TIME_ZONE = "UTC"
-const val SERIALIZE_OBJECTS = false
+const val SERIALIZE_OBJECTS = true
+const val EXCLUDE_FIELDS = ""

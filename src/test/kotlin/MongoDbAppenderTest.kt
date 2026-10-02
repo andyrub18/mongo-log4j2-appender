@@ -42,6 +42,7 @@ class MongoDbAppenderTest {
             assertEquals(SHUTDOWN_TIMEOUT_MS, appender.shutdownTimeoutMs)
             assertEquals(TimeZone.of(TIME_ZONE), appender.timeZone)
             assertEquals(SERIALIZE_OBJECTS, appender.serializeObjects)
+            assertEquals(emptyList(), appender.excludeFields)
         } finally {
             ctx.stop()
         }
@@ -62,7 +63,8 @@ class MongoDbAppenderTest {
                     "writeConcern" to "MAJORITY",
                     "shutdownTimeoutMs" to 1500,
                     "timeZone" to "America/Port-au-Prince",
-                    "serializeObjects" to true,
+                    "serializeObjects" to false,
+                    "excludeFields" to " password , *token ",
                 )
             )
         )
@@ -76,7 +78,8 @@ class MongoDbAppenderTest {
             assertEquals("MAJORITY", appender.writeConcernStr)
             assertEquals(1500L, appender.shutdownTimeoutMs)
             assertEquals(TimeZone.of("America/Port-au-Prince"), appender.timeZone)
-            assertEquals(true, appender.serializeObjects)
+            assertEquals(false, appender.serializeObjects)
+            assertEquals(listOf("password", "*token"), appender.excludeFields)
         } finally {
             ctx.stop()
         }

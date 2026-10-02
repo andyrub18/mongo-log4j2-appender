@@ -1,7 +1,9 @@
 ﻿package io.github.andyruban.mongo
 
+import io.github.andyruban.helpers.BsonMapping
 import io.github.andyruban.helpers.sanitizeElementName
 import io.github.andyruban.helpers.toBsonValue
+import io.github.andyruban.helpers.withoutExcludedFields
 import org.apache.logging.log4j.core.LogEvent
 import org.apache.logging.log4j.message.MapMessage
 import org.apache.logging.log4j.message.MultiformatMessage
@@ -44,14 +46,14 @@ data class LogEntry(
                 default()
             }
 
-        private fun Any?.toBsonValueSafe(serializeObjects: Boolean = false): BsonValue =
+        private fun Any?.toBsonValueSafe(mapping: BsonMapping = BsonMapping.DEFAULT): BsonValue =
             try {
-                this.toBsonValue(serializeObjects)
+                this.toBsonValue(mapping)
             } catch (t: Throwable) {
                 BsonString("<mapping-error:${t::class.simpleName ?: "Throwable"}>")
             }
 
-        fun fromLogEvent(event: LogEvent, serializeObjects: Boolean = SERIALIZE_OBJECTS): LogEntry {
+        internal fun fromLogEvent(event: LogEvent, mapping: BsonMapping = BsonMapping.DEFAULT): LogEntry {
             return try {
                 val ts = safeOr(
                     default = { Clock.System.now().toBsonValueSafe() as BsonDateTime }
@@ -71,7 +73,8 @@ data class LogEntry(
                     val data = event.contextData.toMap()
                     if (data.isEmpty()) BsonDocument() else BsonDocument().also { doc ->
                         for ((k, v) in data) {
-                            doc.append(k.sanitizeElementName(), v.toBsonValueSafe(serializeObjects))
+                            if (mapping.isExcluded(k)) continue
+                            doc.append(k.sanitizeElementName(), v.toBsonValueSafe(mapping))
                         }
                     }
                 }
@@ -81,7 +84,8 @@ data class LogEntry(
                         is StructuredDataMessage -> {
                             val doc = BsonDocument()
                             for ((k, v) in msg.data) {
-                                doc.append(k.toString().sanitizeElementName(), v.toBsonValueSafe(serializeObjects))
+                                if (mapping.isExcluded(k)) continue
+                                doc.append(k.toString().sanitizeElementName(), v.toBsonValueSafe(mapping))
                             }
                             doc.append("sd.id", msg.id.toBsonValueSafe())
                             doc.append("sd.message", msg.format.toBsonValueSafe())
@@ -92,27 +96,30 @@ data class LogEntry(
                         is MapMessage<*, *> -> {
                             val doc = BsonDocument()
                             for ((k, v) in msg.data) {
-                                doc.append(k.toString().sanitizeElementName(), v.toBsonValueSafe(serializeObjects))
+                                if (mapping.isExcluded(k)) continue
+                                doc.append(k.toString().sanitizeElementName(), v.toBsonValueSafe(mapping))
                             }
                             doc
                         }
 
                         is ObjectMessage -> {
-                            BsonDocument().append("object", msg.parameter.toBsonValueSafe(serializeObjects))
+                            BsonDocument().append("object", msg.parameter.toBsonValueSafe(mapping))
                         }
 
                         is MultiformatMessage -> {
                             val json = safeOr(default = { null }) { msg.getFormattedMessage(arrayOf("JSON")) }
                             if (json.isNullOrBlank()) BsonDocument()
                             else if (json[0] != '{' && json[0] != '[') BsonDocument()
-                            else safeOr(default = { BsonDocument() }) { BsonDocument.parse(json) }
+                            else safeOr(default = { BsonDocument() }) {
+                                BsonDocument.parse(json).withoutExcludedFields(mapping).asDocument()
+                            }
                         }
 
                         else -> {
                             val params = msg.parameters
                             if (params != null && params.isNotEmpty()) {
                                 val arr = BsonArray()
-                                for (p in params) arr.add(p.toBsonValueSafe(serializeObjects))
+                                for (p in params) arr.add(p.toBsonValueSafe(mapping))
                                 BsonDocument().append("args", arr)
                             } else {
                                 BsonDocument()

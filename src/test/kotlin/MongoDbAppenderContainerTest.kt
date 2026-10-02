@@ -17,10 +17,15 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.mongodb.MongoDBContainer
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 private const val DATABASE = "appender_test"
+
+// internal = public on the JVM, so the appender's reflective mapping can read them
+internal data class Customer(val name: String, val password: String)
+internal data class Order(val id: Int, val customer: Customer, val items: List<String>)
 
 /** End-to-end tests against a real MongoDB; skipped when Docker is not available. */
 @Testcontainers(disabledWithoutDocker = true)
@@ -162,6 +167,31 @@ class MongoDbAppenderContainerTest {
         val created = withDatabase { db -> db.listCollectionNames().toList().filter { it.startsWith("${collection}_") } }
         assertTrue(created.isNotEmpty() && created.all { it in setOf(before, after) }, "got $created, expected $before")
         assertEquals(1, countLogs(collection))
+    }
+
+    @Test
+    fun `logged objects are stored as nested documents that can be queried`() {
+        val collection = uniqueCollection("nested")
+        val ctx = startLoggerContext(mongoConfiguration(attributes(collection) + ("excludeFields" to "password")))
+        val logger = ctx.getLogger("orders")
+
+        logger.info("order placed {}", Order(42, Customer("alice", "s3cret"), listOf("A1", "B2")))
+        logger.info("order placed {}", Order(43, Customer("bob", "hunter2"), listOf("C3")))
+        ctx.stop()
+
+        val found = withDatabase { db ->
+            val name = db.listCollectionNames().toList().first { it.startsWith("${collection}_") }
+            db.getCollection<Document>(name).find(Filters.eq("properties.args.customer.name", "alice")).toList()
+        }
+        assertEquals(1, found.size)
+        val order = found.single().get("properties", Document::class.java).getList("args", Document::class.java).single()
+        assertEquals(42, order.getInteger("id"))
+        assertEquals(listOf("A1", "B2"), order.getList("items", String::class.java))
+        assertEquals(setOf("name"), order.get("customer", Document::class.java).keys)
+        // excludeFields covers the structured data. renderedMessage is Log4j's formatted text, built from
+        // toString() exactly as a console or file appender prints it, so a data class's default toString()
+        // still shows the password there; keeping it out of the text means overriding toString().
+        assertFalse(found.single().get("properties", Document::class.java).toJson().contains("s3cret"))
     }
 
     private fun uniqueCollection(prefix: String) = "${prefix}_${System.nanoTime()}"

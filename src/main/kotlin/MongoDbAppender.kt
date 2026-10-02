@@ -23,10 +23,12 @@ import io.github.andyruban.mongo.LogEntry
 import io.github.andyruban.mongo.MAX_QUEUE_SIZE
 import io.github.andyruban.mongo.ROLLING_INTERVAL
 import io.github.andyruban.mongo.RollingInterval
+import io.github.andyruban.mongo.EXCLUDE_FIELDS
 import io.github.andyruban.mongo.SERIALIZE_OBJECTS
 import io.github.andyruban.mongo.SHUTDOWN_TIMEOUT_MS
 import io.github.andyruban.mongo.TIME_ZONE
 import io.github.andyruban.mongo.WRITE_CONCERN
+import io.github.andyruban.helpers.BsonMapping
 import io.github.andyruban.helpers.verifyCollectionExists
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -83,7 +85,8 @@ class MongoDbAppender(
     internal val writeConcernStr: String?,
     internal val shutdownTimeoutMs: Long = SHUTDOWN_TIMEOUT_MS,
     internal val timeZone: TimeZone = TimeZone.UTC,
-    internal val serializeObjects: Boolean = SERIALIZE_OBJECTS
+    internal val serializeObjects: Boolean = SERIALIZE_OBJECTS,
+    internal val excludeFields: List<String> = emptyList()
 ) : AbstractAppender(name, filter, null, true, emptyArray()) {
     private lateinit var client: MongoClient
     private lateinit var database: MongoDatabase
@@ -93,6 +96,7 @@ class MongoDbAppender(
 
     private val dropped = AtomicLong(0)
     private val verifiedCollections = HashSet<String>() // avoid redundant checks
+    private val mapping = BsonMapping(serializeObjects, excludeFields)
 
     /**
      * Events that never reached MongoDB: queue overflow, documents the server rejected, inserts that failed
@@ -140,7 +144,7 @@ class MongoDbAppender(
         if(!this::channel.isInitialized) return
 
         val entry = try {
-            LogEntry.fromLogEvent(event, serializeObjects)
+            LogEntry.fromLogEvent(event, mapping)
         } catch (t: Throwable) {
             System.err.println(
                 "MongoDbAppender mapping error (dropping event): ${t.message}\n${t.stackTraceToString()}"
@@ -406,12 +410,20 @@ class MongoDbAppender(
         var timeZone: String = TIME_ZONE
 
         /**
-         * When true, objects without a dedicated mapping are stored field by field via reflection (opt-in: it
-         * can store fields that toString() deliberately hides). When false they are stored as toString().
+         * When true (default), logged objects are stored as nested documents of their public properties, so
+         * they can be queried. When false they are stored as toString().
          */
         @field:PluginBuilderAttribute
         @JvmField
         var serializeObjects: Boolean = SERIALIZE_OBJECTS
+
+        /**
+         * Comma-separated field names left out of stored documents at any depth, e.g. "password,*token,*secret*".
+         * Case-insensitive; `*` matches any characters.
+         */
+        @field:PluginBuilderAttribute
+        @JvmField
+        var excludeFields: String = EXCLUDE_FIELDS
 
         @field:PluginElement("Filter")
         @JvmField
@@ -431,6 +443,7 @@ class MongoDbAppender(
         fun setShutdownTimeoutMs(value: Long) = apply { shutdownTimeoutMs = value }
         fun setTimeZone(value: String) = apply { timeZone = value }
         fun setSerializeObjects(value: Boolean) = apply { serializeObjects = value }
+        fun setExcludeFields(value: String) = apply { excludeFields = value }
         fun setFilter(value: Filter?) = apply { filter = value }
 
         override fun build(): MongoDbAppender? {
@@ -457,7 +470,8 @@ class MongoDbAppender(
                 writeConcernStr = writeConcern,
                 shutdownTimeoutMs = max(0, shutdownTimeoutMs),
                 timeZone = zone,
-                serializeObjects = serializeObjects
+                serializeObjects = serializeObjects,
+                excludeFields = excludeFields.split(",").map { it.trim() }.filter { it.isNotEmpty() }
             )
         }
     }

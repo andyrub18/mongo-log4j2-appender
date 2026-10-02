@@ -1,9 +1,16 @@
 package io.github.andyruban
 
+import io.github.andyruban.helpers.BsonMapping
 import io.github.andyruban.helpers.MAX_NESTING_DEPTH
 import io.github.andyruban.mongo.LogEntry
+import org.apache.logging.log4j.Level
+import org.apache.logging.log4j.core.impl.Log4jLogEvent
 import org.apache.logging.log4j.message.ObjectMessage
 import org.apache.logging.log4j.message.ParameterizedMessage
+import org.apache.logging.log4j.message.StringMapMessage
+import org.apache.logging.log4j.util.SortedArrayStringMap
+import org.bson.BsonBoolean
+import org.bson.BsonDocument
 import org.bson.BsonString
 import org.bson.BsonValue
 import org.junit.jupiter.api.Test
@@ -11,7 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-// internal = public on the JVM, so the opt-in reflective path is allowed to read the properties
+// internal = public on the JVM, so the reflective mapping is allowed to read the properties
 
 /** A class that hides a secret in toString(), as many domain objects do. */
 internal class Account(val owner: String, val password: String) {
@@ -25,29 +32,70 @@ internal class Node(val name: String) {
 class LogEntryMappingTest {
 
     @Test
-    fun `objects are stored as their toString by default`() {
+    fun `objects are stored as nested documents by default`() {
         val entry = LogEntry.fromLogEvent(logEvent(ObjectMessage(Account("alice", "s3cret"))))
 
-        assertEquals(BsonString("Account(owner=alice, password=****)"), entry.properties["object"])
-        assertFalse(entry.properties.toJson().contains("s3cret"))
+        assertEquals("alice", entry.properties.getDocument("object").getString("owner").value)
     }
 
     @Test
-    fun `parameters of a formatted message follow the same rule`() {
+    fun `parameters of a formatted message are stored as nested documents`() {
         // logger.info("login {}", account)
         val entry = LogEntry.fromLogEvent(logEvent(ParameterizedMessage("login {}", Account("alice", "s3cret"))))
 
-        assertEquals(BsonString("Account(owner=alice, password=****)"), entry.properties.getArray("args")[0])
+        assertEquals("alice", entry.properties.getArray("args")[0].asDocument().getString("owner").value)
     }
 
     @Test
-    fun `serializeObjects stores public properties field by field`() {
-        val entry = LogEntry.fromLogEvent(logEvent(ObjectMessage(Account("alice", "s3cret"))), serializeObjects = true)
+    fun `with serializeObjects off, objects are stored as toString`() {
+        val entry = LogEntry.fromLogEvent(
+            logEvent(ObjectMessage(Account("alice", "s3cret"))),
+            BsonMapping(serializeObjects = false)
+        )
 
-        val account = entry.properties.getDocument("object")
-        assertEquals("alice", account.getString("owner").value)
-        // Exactly why this mode is opt-in
-        assertEquals("s3cret", account.getString("password").value)
+        assertEquals(BsonString("Account(owner=alice, password=****)"), entry.properties["object"])
+    }
+
+    @Test
+    fun `excluded fields are left out at every depth`() {
+        val logged = mapOf(
+            "user" to Account("alice", "s3cret"),
+            "token" to "t1",
+            "Password" to "p1",
+            "items" to listOf(mapOf("apiToken" to "t2", "sku" to "A1")),
+            "raw" to BsonDocument("password", BsonString("p2")).append("ok", BsonBoolean.TRUE),
+        )
+
+        val entry = LogEntry.fromLogEvent(
+            logEvent(ObjectMessage(logged)),
+            BsonMapping(excludeFields = listOf("password", "*token"))
+        )
+
+        val stored = entry.properties.getDocument("object")
+        assertEquals(setOf("user", "items", "raw"), stored.keys)
+        assertEquals(setOf("owner"), stored.getDocument("user").keys)
+        assertEquals(setOf("sku"), stored.getArray("items")[0].asDocument().keys)
+        assertEquals(setOf("ok"), stored.getDocument("raw").keys)
+        val json = entry.properties.toJson()
+        listOf("s3cret", "t1", "t2", "p1", "p2").forEach { assertFalse(json.contains(it), "$it was stored") }
+    }
+
+    @Test
+    fun `excluded fields are left out of MapMessage data and the ThreadContext map`() {
+        val event = Log4jLogEvent.newBuilder()
+            .setLoggerName("test")
+            .setLevel(Level.INFO)
+            .setMessage(StringMapMessage().with("user", "alice").with("password", "s3cret"))
+            .setContextData(SortedArrayStringMap().apply {
+                putValue("requestId", "r1")
+                putValue("sessionToken", "abc")
+            })
+            .build()
+
+        val entry = LogEntry.fromLogEvent(event, BsonMapping(excludeFields = listOf("password", "*token")))
+
+        assertEquals(setOf("user"), entry.properties.keys)
+        assertEquals(setOf("requestId"), entry.contextMap.keys)
     }
 
     @Test
@@ -57,7 +105,7 @@ class LogEntryMappingTest {
         a.next = b
         b.next = a
 
-        val entry = LogEntry.fromLogEvent(logEvent(ObjectMessage(a)), serializeObjects = true)
+        val entry = LogEntry.fromLogEvent(logEvent(ObjectMessage(a)))
 
         var value: BsonValue = entry.properties.getValue("object")
         var levels = 0
