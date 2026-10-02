@@ -6,6 +6,7 @@ import org.apache.logging.log4j.core.LoggerContext
 import org.apache.logging.log4j.core.config.Configuration
 import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilderFactory
 import org.apache.logging.log4j.core.impl.Log4jLogEvent
+import org.apache.logging.log4j.message.Message
 import org.apache.logging.log4j.message.SimpleMessage
 import java.util.UUID
 
@@ -33,9 +34,11 @@ internal fun startLoggerContext(configuration: Configuration): LoggerContext =
 internal fun LoggerContext.mongoAppender(): MongoDbAppender? =
     configuration.getAppender<MongoDbAppender>(APPENDER_NAME)
 
-internal fun logEvent(message: String): LogEvent =
+internal fun logEvent(message: String): LogEvent = logEvent(SimpleMessage(message))
+
+internal fun logEvent(message: Message): LogEvent =
     Log4jLogEvent.newBuilder()
         .setLoggerName("test")
         .setLevel(Level.INFO)
-        .setMessage(SimpleMessage(message))
+        .setMessage(message)
         .build()

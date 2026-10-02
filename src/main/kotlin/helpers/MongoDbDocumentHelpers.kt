@@ -18,57 +18,23 @@ import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.javaMethod
 import kotlin.time.Instant
 
-private val documentCache = ThreadLocal.withInitial { BsonDocument() }
-private val arrayCache = ThreadLocal.withInitial { BsonArray() }
+/** Nesting levels converted before falling back to toString(); bounds cycles and very large object graphs. */
+internal const val MAX_NESTING_DEPTH = 8
 
-private val conversionDepth = ThreadLocal.withInitial { 0 }
-private inline fun <reified T> withDepth(block: (prevDepth: Int) -> T): T {
-    val prev = conversionDepth.get()
-    conversionDepth.set(prev + 1)
-    try {
-        return block(prev)
-    } finally {
-        conversionDepth.set(prev)
-    }
-}
-
-private inline fun buildBsonDocument(populate: (BsonDocument) -> Unit): BsonDocument =
-    withDepth { prev ->
-        if (prev == 0) {
-            val doc = documentCache.get()
-            doc.clear()
-            populate(doc)
-            doc.clone()
-        } else {
-            val doc = BsonDocument()
-            populate(doc)
-            doc
-        }
+private fun toBsonArray(items: Iterable<*>, serializeObjects: Boolean, depth: Int): BsonArray =
+    BsonArray().also { arr ->
+        for (item in items) arr.add(item.toBsonValue(serializeObjects, depth + 1))
     }
 
-private inline fun buildBsonArray(populate: (BsonArray) -> Unit): BsonArray =
-    withDepth { prev ->
-        if (prev == 0) {
-            val arr = arrayCache.get()
-            arr.clear()
-            populate(arr)
-            arr.clone()
-        } else {
-            val arr = BsonArray()
-            populate(arr)
-            arr
-        }
+private fun toBsonArray(items: Array<*>, serializeObjects: Boolean, depth: Int): BsonArray =
+    BsonArray().also { arr ->
+        for (item in items) arr.add(item.toBsonValue(serializeObjects, depth + 1))
     }
 
-private fun toBsonArray(items: Iterable<*>): BsonArray =
-    buildBsonArray { arr ->
-        for (item in items) arr.add(item.toBsonValue())
-    }
-
-private fun toBsonArray(items: Array<*>): BsonArray =
-    buildBsonArray { arr ->
-        for (item in items) arr.add(item.toBsonValue())
-    }
+// Past the depth limit a container is stored as its string form instead of being walked further
+private inline fun Any.nested(depth: Int, convert: () -> BsonValue): BsonValue =
+    if (depth >= MAX_NESTING_DEPTH) BsonString(runCatching { toString() }.getOrDefault("<unprintable>"))
+    else convert()
 
 private val propertyCache = ConcurrentHashMap<KClass<*>, List<KProperty1<Any, *>>>()
 private val LONG_MAX_BI: BigInteger = BigInteger.valueOf(Long.MAX_VALUE)
@@ -94,7 +60,11 @@ fun BsonDocument.sanitizeDocumentRecursive(): BsonDocument {
     return BsonDocument(sanitizedElements)
 }
 
-fun Any?.toBsonValue(): BsonValue =
+/**
+ * Converts a logged value to BSON. Objects without a dedicated mapping are stored as toString(), unless
+ * [serializeObjects] is set, in which case their public properties are stored field by field.
+ */
+fun Any?.toBsonValue(serializeObjects: Boolean = false, depth: Int = 0): BsonValue =
     when (this) {
         null -> BsonNull.VALUE
 
@@ -102,24 +72,26 @@ fun Any?.toBsonValue(): BsonValue =
         is BsonValue -> this
 
         // Maps and collections
-        is Map<*, *> -> buildBsonDocument { doc ->
-            for ((k, v) in this) {
-                doc.append(k.toString().sanitizeElementName(), v.toBsonValue())
+        is Map<*, *> -> nested(depth) {
+            BsonDocument().also { doc ->
+                for ((k, v) in this) {
+                    doc.append(k.toString().sanitizeElementName(), v.toBsonValue(serializeObjects, depth + 1))
+                }
             }
         }
 
-        is Collection<*> -> toBsonArray(this)
-        is Array<*> -> toBsonArray(this)
+        is Collection<*> -> nested(depth) { toBsonArray(this, serializeObjects, depth) }
+        is Array<*> -> nested(depth) { toBsonArray(this, serializeObjects, depth) }
 
-        // Primitive arrays and binary (no shared cache to stay re-entrant-safe)
+        // Primitive arrays and binary
         is ByteArray -> BsonBinary(this)
-        is IntArray -> buildBsonArray { a -> for (x in this) a.add(BsonInt32(x)) }
-        is LongArray -> buildBsonArray { a -> for (x in this) a.add(BsonInt64(x)) }
-        is DoubleArray -> buildBsonArray { a -> for (x in this) a.add(BsonDouble(x)) }
-        is FloatArray -> buildBsonArray { a -> for (x in this) a.add(BsonDouble(x.toDouble())) }
-        is ShortArray -> buildBsonArray { a -> for (x in this) a.add(BsonInt32(x.toInt())) }
-        is BooleanArray -> buildBsonArray { a -> for (x in this) a.add(BsonBoolean(x)) }
-        is CharArray -> buildBsonArray { a -> for (x in this) a.add(BsonString(x.toString())) }
+        is IntArray -> BsonArray().also { a -> for (x in this) a.add(BsonInt32(x)) }
+        is LongArray -> BsonArray().also { a -> for (x in this) a.add(BsonInt64(x)) }
+        is DoubleArray -> BsonArray().also { a -> for (x in this) a.add(BsonDouble(x)) }
+        is FloatArray -> BsonArray().also { a -> for (x in this) a.add(BsonDouble(x.toDouble())) }
+        is ShortArray -> BsonArray().also { a -> for (x in this) a.add(BsonInt32(x.toInt())) }
+        is BooleanArray -> BsonArray().also { a -> for (x in this) a.add(BsonBoolean(x)) }
+        is CharArray -> BsonArray().also { a -> for (x in this) a.add(BsonString(x.toString())) }
 
         // Scalars
         is String -> BsonString(this)
@@ -149,13 +121,13 @@ fun Any?.toBsonValue(): BsonValue =
         is LocalDateTime -> BsonDateTime(this.toInstant(TimeZone.UTC).toEpochMilliseconds())
         is LocalDate -> BsonString(this.toString())
         is LocalTime -> BsonString(this.toString())
-        is DatePeriod -> buildBsonDocument { d ->
+        is DatePeriod -> BsonDocument().also { d ->
             d.append("years", BsonInt32(this.years))
             d.append("months", BsonInt32(this.months))
             d.append("days", BsonInt32(this.days))
         }
 
-        is DateTimePeriod -> buildBsonDocument { d ->
+        is DateTimePeriod -> BsonDocument().also { d ->
             d.append("years", BsonInt32(this.years))
             d.append("months", BsonInt32(this.months))
             d.append("days", BsonInt32(this.days))
@@ -174,29 +146,31 @@ fun Any?.toBsonValue(): BsonValue =
 
         is Comparable<*> -> BsonString(this.toString()) // Fallback for other comparable types
 
-        // Kotlin data classes and general POJOs
-        else -> buildBsonDocument { doc ->
-            val props = propertyCache.getOrPut(this::class) {
-                this::class.memberProperties
-                    .asSequence()
-                    .filter { p ->
-                        p.visibility == KVisibility.PUBLIC &&
-                                p.getter.visibility == KVisibility.PUBLIC &&
-                                (p.getter.javaMethod?.let { m -> Modifier.isPublic(m.modifiers) } ?: true)
-                    }
-                    .filterIsInstance<KProperty1<Any, *>>()
-                    .toList()
-            }
-
-            for (p in props) {
-                val v = try {
-                    p.get(this)
-                } catch (_: Throwable) {
-                    continue
+        // Kotlin data classes and general POJOs: field by field only when opted in
+        else -> if (!serializeObjects) BsonString(toString()) else nested(depth) {
+            BsonDocument().also { doc ->
+                val props = propertyCache.getOrPut(this::class) {
+                    this::class.memberProperties
+                        .asSequence()
+                        .filter { p ->
+                            p.visibility == KVisibility.PUBLIC &&
+                                    p.getter.visibility == KVisibility.PUBLIC &&
+                                    (p.getter.javaMethod?.let { m -> Modifier.isPublic(m.modifiers) } ?: true)
+                        }
+                        .filterIsInstance<KProperty1<Any, *>>()
+                        .toList()
                 }
 
-                if (v != null)
-                    doc.append(p.name.sanitizeElementName(), v.toBsonValue())
+                for (p in props) {
+                    val v = try {
+                        p.get(this)
+                    } catch (_: Throwable) {
+                        continue
+                    }
+
+                    if (v != null)
+                        doc.append(p.name.sanitizeElementName(), v.toBsonValue(serializeObjects, depth + 1))
+                }
             }
         }
     }

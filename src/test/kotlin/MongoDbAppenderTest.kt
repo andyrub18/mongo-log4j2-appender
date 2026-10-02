@@ -6,8 +6,11 @@ import io.github.andyruban.mongo.FLUSH_INTERVAL_MS
 import io.github.andyruban.mongo.MAX_QUEUE_SIZE
 import io.github.andyruban.mongo.ROLLING_INTERVAL
 import io.github.andyruban.mongo.RollingInterval
+import io.github.andyruban.mongo.SERIALIZE_OBJECTS
 import io.github.andyruban.mongo.SHUTDOWN_TIMEOUT_MS
+import io.github.andyruban.mongo.TIME_ZONE
 import io.github.andyruban.mongo.WRITE_CONCERN
+import kotlinx.datetime.TimeZone
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -37,6 +40,8 @@ class MongoDbAppenderTest {
             assertEquals(MAX_QUEUE_SIZE, appender.maxQueueSize)
             assertEquals(WRITE_CONCERN, appender.writeConcernStr)
             assertEquals(SHUTDOWN_TIMEOUT_MS, appender.shutdownTimeoutMs)
+            assertEquals(TimeZone.of(TIME_ZONE), appender.timeZone)
+            assertEquals(SERIALIZE_OBJECTS, appender.serializeObjects)
         } finally {
             ctx.stop()
         }
@@ -56,6 +61,8 @@ class MongoDbAppenderTest {
                     "maxQueueSize" to 1000,
                     "writeConcern" to "MAJORITY",
                     "shutdownTimeoutMs" to 1500,
+                    "timeZone" to "America/Port-au-Prince",
+                    "serializeObjects" to true,
                 )
             )
         )
@@ -68,6 +75,22 @@ class MongoDbAppenderTest {
             assertEquals(1000, appender.maxQueueSize)
             assertEquals("MAJORITY", appender.writeConcernStr)
             assertEquals(1500L, appender.shutdownTimeoutMs)
+            assertEquals(TimeZone.of("America/Port-au-Prince"), appender.timeZone)
+            assertEquals(true, appender.serializeObjects)
+        } finally {
+            ctx.stop()
+        }
+    }
+
+    @Test
+    fun `an unknown timeZone falls back to UTC instead of losing the appender`() {
+        val ctx = startLoggerContext(
+            mongoConfiguration(
+                mapOf("connectionString" to UNREACHABLE_MONGO, "database" to "test", "timeZone" to "Mars/Olympus_Mons")
+            )
+        )
+        try {
+            assertEquals(TimeZone.UTC, assertNotNull(ctx.mongoAppender()).timeZone)
         } finally {
             ctx.stop()
         }

@@ -17,7 +17,9 @@ import io.github.andyruban.mongo.LogEntry
 import io.github.andyruban.mongo.MAX_QUEUE_SIZE
 import io.github.andyruban.mongo.ROLLING_INTERVAL
 import io.github.andyruban.mongo.RollingInterval
+import io.github.andyruban.mongo.SERIALIZE_OBJECTS
 import io.github.andyruban.mongo.SHUTDOWN_TIMEOUT_MS
+import io.github.andyruban.mongo.TIME_ZONE
 import io.github.andyruban.mongo.WRITE_CONCERN
 import io.github.andyruban.helpers.verifyCollectionExists
 import kotlinx.coroutines.CancellationException
@@ -36,6 +38,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.datetime.TimeZone
 import org.apache.logging.log4j.core.Appender
 import org.apache.logging.log4j.core.Core
 import org.apache.logging.log4j.core.Filter
@@ -46,6 +49,7 @@ import org.apache.logging.log4j.core.config.plugins.PluginBuilderAttribute
 import org.apache.logging.log4j.core.config.plugins.PluginBuilderFactory
 import org.apache.logging.log4j.core.config.plugins.PluginElement
 import org.apache.logging.log4j.core.config.plugins.validation.constraints.Required
+import org.apache.logging.log4j.status.StatusLogger
 import org.bson.codecs.configuration.CodecRegistries
 import org.bson.codecs.pojo.PojoCodecProvider
 import java.util.HashSet
@@ -71,7 +75,9 @@ class MongoDbAppender(
     internal val flushIntervalMs: Long,
     internal val maxQueueSize: Int,
     internal val writeConcernStr: String?,
-    internal val shutdownTimeoutMs: Long = SHUTDOWN_TIMEOUT_MS
+    internal val shutdownTimeoutMs: Long = SHUTDOWN_TIMEOUT_MS,
+    internal val timeZone: TimeZone = TimeZone.UTC,
+    internal val serializeObjects: Boolean = SERIALIZE_OBJECTS
 ) : AbstractAppender(name, filter, null, true, emptyArray()) {
     private lateinit var client: MongoClient
     private lateinit var database: MongoDatabase
@@ -128,7 +134,7 @@ class MongoDbAppender(
         if(!this::channel.isInitialized) return
 
         val entry = try {
-            LogEntry.fromLogEvent(event)
+            LogEntry.fromLogEvent(event, serializeObjects)
         } catch (t: Throwable) {
             System.err.println(
                 "MongoDbAppender mapping error (dropping event): ${t.message}\n${t.stackTraceToString()}"
@@ -180,7 +186,7 @@ class MongoDbAppender(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun runWorker() {
-        var currentCollection = RollingInterval.getCollectionName(baseCollectionName, rollingInterval)
+        var currentCollection = RollingInterval.getCollectionName(baseCollectionName, rollingInterval, timeZone)
         var currentCol: MongoCollection<LogEntry> = database.getCollection(currentCollection)
         if (verifiedCollections.add(currentCollection)) {
             runCatching { database.verifyCollectionExists(currentCollection) }
@@ -218,7 +224,7 @@ class MongoDbAppender(
                     // On close, flush whatever is left instead of waiting for the next deadline
                     val shouldFlush = closed || currentBatch.size >= batchSize || now2 >= nextFlushDeadline
                     if (shouldFlush) {
-                        val targetCollection = RollingInterval.getCollectionName(baseCollectionName, rollingInterval)
+                        val targetCollection = RollingInterval.getCollectionName(baseCollectionName, rollingInterval, timeZone)
                         if (targetCollection != currentCollection) {
                             // roll collection
                             if (currentBatch.isNotEmpty()) {
@@ -370,6 +376,19 @@ class MongoDbAppender(
         @JvmField
         var shutdownTimeoutMs: Long = SHUTDOWN_TIMEOUT_MS
 
+        /** IANA zone id (e.g. America/Port-au-Prince) used to name rolled collections. */
+        @field:PluginBuilderAttribute
+        @JvmField
+        var timeZone: String = TIME_ZONE
+
+        /**
+         * When true, objects without a dedicated mapping are stored field by field via reflection (opt-in: it
+         * can store fields that toString() deliberately hides). When false they are stored as toString().
+         */
+        @field:PluginBuilderAttribute
+        @JvmField
+        var serializeObjects: Boolean = SERIALIZE_OBJECTS
+
         @field:PluginElement("Filter")
         @JvmField
         var filter: Filter? = null
@@ -386,6 +405,8 @@ class MongoDbAppender(
         fun setMaxQueueSize(value: Int) = apply { maxQueueSize = value }
         fun setWriteConcern(value: String) = apply { writeConcern = value }
         fun setShutdownTimeoutMs(value: Long) = apply { shutdownTimeoutMs = value }
+        fun setTimeZone(value: String) = apply { timeZone = value }
+        fun setSerializeObjects(value: Boolean) = apply { serializeObjects = value }
         fun setFilter(value: Filter?) = apply { filter = value }
 
         override fun build(): MongoDbAppender? {
@@ -394,6 +415,11 @@ class MongoDbAppender(
             val database = database
             if (name.isNullOrBlank() || connectionString.isNullOrBlank() || database.isNullOrBlank()) return null
             val interval = runCatching { RollingInterval.valueOf(rollingInterval) }.getOrDefault(RollingInterval.Day)
+            val zone = runCatching { TimeZone.of(timeZone) }.getOrElse {
+                // Keep logging (in UTC-named collections) rather than losing the appender over a typo
+                StatusLogger.getLogger().error("MongoDbAppender: unknown timeZone '{}', using UTC", timeZone)
+                TimeZone.UTC
+            }
             return MongoDbAppender(
                 name = name,
                 filter = filter,
@@ -405,7 +431,9 @@ class MongoDbAppender(
                 flushIntervalMs = max(1, flushIntervalMs),
                 maxQueueSize = max(256, maxQueueSize),
                 writeConcernStr = writeConcern,
-                shutdownTimeoutMs = max(0, shutdownTimeoutMs)
+                shutdownTimeoutMs = max(0, shutdownTimeoutMs),
+                timeZone = zone,
+                serializeObjects = serializeObjects
             )
         }
     }

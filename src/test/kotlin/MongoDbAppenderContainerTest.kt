@@ -10,6 +10,7 @@ import io.github.andyruban.mongo.RollingInterval
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.TimeZone
 import org.bson.Document
 import org.junit.jupiter.api.Test
 import org.testcontainers.junit.jupiter.Container
@@ -141,6 +142,26 @@ class MongoDbAppenderContainerTest {
         }
         assertEquals(entries.map { it.id }.sorted(), storedIds.sorted())
         assertEquals(0, appender.droppedEventCount)
+    }
+
+    @Test
+    fun `rolled collections are named in the configured time zone`() {
+        val collection = uniqueCollection("zoned")
+        // UTC+9 without daylight saving: with hourly rolling its names never match UTC's
+        val tokyo = TimeZone.of("Asia/Tokyo")
+        val before = RollingInterval.getCollectionName(collection, RollingInterval.Hour, tokyo)
+        val ctx = startLoggerContext(
+            mongoConfiguration(attributes(collection) + mapOf("rollingInterval" to "Hour", "timeZone" to "Asia/Tokyo"))
+        )
+
+        ctx.getLogger("zoned").info("hello")
+        ctx.stop()
+        val after = RollingInterval.getCollectionName(collection, RollingInterval.Hour, tokyo)
+
+        // before/after: tolerate the test running across an hour boundary
+        val created = withDatabase { db -> db.listCollectionNames().toList().filter { it.startsWith("${collection}_") } }
+        assertTrue(created.isNotEmpty() && created.all { it in setOf(before, after) }, "got $created, expected $before")
+        assertEquals(1, countLogs(collection))
     }
 
     private fun uniqueCollection(prefix: String) = "${prefix}_${System.nanoTime()}"

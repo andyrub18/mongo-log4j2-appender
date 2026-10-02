@@ -44,14 +44,14 @@ data class LogEntry(
                 default()
             }
 
-        private fun Any?.toBsonValueSafe(): BsonValue =
+        private fun Any?.toBsonValueSafe(serializeObjects: Boolean = false): BsonValue =
             try {
-                this.toBsonValue()
+                this.toBsonValue(serializeObjects)
             } catch (t: Throwable) {
                 BsonString("<mapping-error:${t::class.simpleName ?: "Throwable"}>")
             }
 
-        fun fromLogEvent(event: LogEvent): LogEntry {
+        fun fromLogEvent(event: LogEvent, serializeObjects: Boolean = SERIALIZE_OBJECTS): LogEntry {
             return try {
                 val ts = safeOr(
                     default = { Clock.System.now().toBsonValueSafe() as BsonDateTime }
@@ -71,7 +71,7 @@ data class LogEntry(
                     val data = event.contextData.toMap()
                     if (data.isEmpty()) BsonDocument() else BsonDocument().also { doc ->
                         for ((k, v) in data) {
-                            doc.append(k.sanitizeElementName(), v.toBsonValueSafe())
+                            doc.append(k.sanitizeElementName(), v.toBsonValueSafe(serializeObjects))
                         }
                     }
                 }
@@ -81,7 +81,7 @@ data class LogEntry(
                         is StructuredDataMessage -> {
                             val doc = BsonDocument()
                             for ((k, v) in msg.data) {
-                                doc.append(k.toString().sanitizeElementName(), v.toBsonValueSafe())
+                                doc.append(k.toString().sanitizeElementName(), v.toBsonValueSafe(serializeObjects))
                             }
                             doc.append("sd.id", msg.id.toBsonValueSafe())
                             doc.append("sd.message", msg.format.toBsonValueSafe())
@@ -92,13 +92,13 @@ data class LogEntry(
                         is MapMessage<*, *> -> {
                             val doc = BsonDocument()
                             for ((k, v) in msg.data) {
-                                doc.append(k.toString().sanitizeElementName(), v.toBsonValueSafe())
+                                doc.append(k.toString().sanitizeElementName(), v.toBsonValueSafe(serializeObjects))
                             }
                             doc
                         }
 
                         is ObjectMessage -> {
-                            BsonDocument().append("object", msg.parameter.toBsonValueSafe())
+                            BsonDocument().append("object", msg.parameter.toBsonValueSafe(serializeObjects))
                         }
 
                         is MultiformatMessage -> {
@@ -112,7 +112,7 @@ data class LogEntry(
                             val params = msg.parameters
                             if (params != null && params.isNotEmpty()) {
                                 val arr = BsonArray()
-                                for (p in params) arr.add(p.toBsonValueSafe())
+                                for (p in params) arr.add(p.toBsonValueSafe(serializeObjects))
                                 BsonDocument().append("args", arr)
                             } else {
                                 BsonDocument()
