@@ -39,7 +39,7 @@ private inline fun Any.nested(depth: Int, convert: () -> BsonValue): BsonValue =
 private val propertyCache = ConcurrentHashMap<KClass<*>, List<KProperty1<Any, *>>>()
 private val LONG_MAX_BI: BigInteger = BigInteger.valueOf(Long.MAX_VALUE)
 
-fun String?.sanitizeElementName(): String {
+internal fun String?.sanitizeElementName(): String {
     if (this == null) return "[NULL]"
     val hasDot = indexOf('.') >= 0
     val hasDollar = indexOf('$') >= 0
@@ -50,21 +50,11 @@ fun String?.sanitizeElementName(): String {
     return s
 }
 
-fun BsonDocument.sanitizeDocumentRecursive(): BsonDocument {
-    val sanitizedElements = this.map { e ->
-        BsonElement(
-            e.key.sanitizeElementName(),
-            if (e.value.isDocument) e.value.asDocument().sanitizeDocumentRecursive() else e.value
-        )
-    }
-    return BsonDocument(sanitizedElements)
-}
-
 /**
  * Converts a logged value to BSON. Objects without a dedicated mapping are stored as toString(), unless
  * [serializeObjects] is set, in which case their public properties are stored field by field.
  */
-fun Any?.toBsonValue(serializeObjects: Boolean = false, depth: Int = 0): BsonValue =
+internal fun Any?.toBsonValue(serializeObjects: Boolean = false, depth: Int = 0): BsonValue =
     when (this) {
         null -> BsonNull.VALUE
 
