@@ -1,4 +1,4 @@
-package io.github.andyruban
+package io.github.andyrub18
 
 import com.mongodb.ConnectionString
 import com.mongodb.ErrorCategory
@@ -16,23 +16,23 @@ import com.mongodb.client.model.InsertManyOptions
 import com.mongodb.kotlin.client.coroutine.MongoClient
 import com.mongodb.kotlin.client.coroutine.MongoCollection
 import com.mongodb.kotlin.client.coroutine.MongoDatabase
-import io.github.andyruban.mongo.BATCH_SIZE
-import io.github.andyruban.mongo.DEFAULT_COLLECTION_NAME
-import io.github.andyruban.mongo.FLUSH_INTERVAL_MS
-import io.github.andyruban.mongo.INCLUDE_LOCATION
-import io.github.andyruban.mongo.INDEXED_FIELDS
-import io.github.andyruban.mongo.LogEntry
-import io.github.andyruban.mongo.MAX_QUEUE_SIZE
-import io.github.andyruban.mongo.ROLLING_INTERVAL
-import io.github.andyruban.mongo.RollingInterval
-import io.github.andyruban.mongo.EXCLUDE_FIELDS
-import io.github.andyruban.mongo.SERIALIZE_OBJECTS
-import io.github.andyruban.mongo.SHUTDOWN_TIMEOUT_MS
-import io.github.andyruban.mongo.TIME_ZONE
-import io.github.andyruban.mongo.WRITE_CONCERN
-import io.github.andyruban.helpers.BsonMapping
-import io.github.andyruban.helpers.ensureLogIndexes
-import io.github.andyruban.helpers.verifyCollectionExists
+import io.github.andyrub18.mongo.BATCH_SIZE
+import io.github.andyrub18.mongo.DEFAULT_COLLECTION_NAME
+import io.github.andyrub18.mongo.FLUSH_INTERVAL_MS
+import io.github.andyrub18.mongo.INCLUDE_LOCATION
+import io.github.andyrub18.mongo.INDEXED_FIELDS
+import io.github.andyrub18.mongo.LogEntry
+import io.github.andyrub18.mongo.MAX_QUEUE_SIZE
+import io.github.andyrub18.mongo.ROLLING_INTERVAL
+import io.github.andyrub18.mongo.RollingInterval
+import io.github.andyrub18.mongo.EXCLUDE_FIELDS
+import io.github.andyrub18.mongo.SERIALIZE_OBJECTS
+import io.github.andyrub18.mongo.SHUTDOWN_TIMEOUT_MS
+import io.github.andyrub18.mongo.TIME_ZONE
+import io.github.andyrub18.mongo.WRITE_CONCERN
+import io.github.andyrub18.helpers.BsonMapping
+import io.github.andyrub18.helpers.ensureLogIndexes
+import io.github.andyrub18.helpers.verifyCollectionExists
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -336,7 +336,7 @@ public class MongoDbAppender internal constructor(
         is MongoSocketException, is MongoTimeoutException, is MongoConnectionPoolClearedException,
         is MongoNotPrimaryException, is MongoNodeIsRecoveringException -> true
         // Written as strings: "RetryableWriteError" has no public constant, and the other two only exist from
-        // driver 5.12, while applications may pin an older driver (Spring Boot's BOM pins 5.8 in some applications)
+        // driver 5.12, while applications may pin an older driver (Spring Boot's dependency management, for one)
         is MongoException -> hasErrorLabel("RetryableWriteError") ||
                 hasErrorLabel("RetryableError") ||
                 hasErrorLabel("SystemOverloadedError")

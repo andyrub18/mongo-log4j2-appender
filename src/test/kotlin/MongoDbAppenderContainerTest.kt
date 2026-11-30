@@ -1,12 +1,12 @@
-package io.github.andyruban
+package io.github.andyrub18
 
 import com.mongodb.client.model.CreateCollectionOptions
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.ValidationOptions
 import com.mongodb.kotlin.client.coroutine.MongoClient
 import com.mongodb.kotlin.client.coroutine.MongoDatabase
-import io.github.andyruban.mongo.LogEntry
-import io.github.andyruban.mongo.RollingInterval
+import io.github.andyrub18.mongo.LogEntry
+import io.github.andyrub18.mongo.RollingInterval
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking

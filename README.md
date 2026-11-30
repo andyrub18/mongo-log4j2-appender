@@ -32,7 +32,7 @@ repositories {
 }
 
 dependencies {
-    implementation("io.github.andyruban:mongo-log4j2-appender:0.2.0")
+    implementation("io.github.andyrub18:mongo-log4j2-appender:0.2.0")
 }
 ```
 
@@ -40,7 +40,7 @@ Maven:
 
 ```xml
 <dependency>
-  <groupId>io.github.andyruban</groupId>
+  <groupId>io.github.andyrub18</groupId>
   <artifactId>mongo-log4j2-appender</artifactId>
   <version>0.2.0</version>
 </dependency>

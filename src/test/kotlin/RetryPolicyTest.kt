@@ -1,10 +1,10 @@
-package io.github.andyruban
+package io.github.andyrub18
 
 import com.mongodb.MongoCommandException
 import com.mongodb.MongoSocketReadException
 import com.mongodb.ServerAddress
 import com.mongodb.kotlin.client.coroutine.MongoCollection
-import io.github.andyruban.mongo.LogEntry
+import io.github.andyrub18.mongo.LogEntry
 import kotlinx.coroutines.runBlocking
 import org.apache.logging.log4j.Level
 import org.apache.logging.log4j.status.StatusData

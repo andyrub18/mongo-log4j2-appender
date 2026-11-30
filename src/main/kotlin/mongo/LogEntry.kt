@@ -1,9 +1,9 @@
-package io.github.andyruban.mongo
+package io.github.andyrub18.mongo
 
-import io.github.andyruban.helpers.BsonMapping
-import io.github.andyruban.helpers.sanitizeElementName
-import io.github.andyruban.helpers.toBsonValue
-import io.github.andyruban.helpers.withoutExcludedFields
+import io.github.andyrub18.helpers.BsonMapping
+import io.github.andyrub18.helpers.sanitizeElementName
+import io.github.andyrub18.helpers.toBsonValue
+import io.github.andyrub18.helpers.withoutExcludedFields
 import org.apache.logging.log4j.core.LogEvent
 import org.apache.logging.log4j.message.MapMessage
 import org.apache.logging.log4j.message.MultiformatMessage

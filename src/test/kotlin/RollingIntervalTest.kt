@@ -1,6 +1,6 @@
-package io.github.andyruban
+package io.github.andyrub18
 
-import io.github.andyruban.mongo.RollingInterval
+import io.github.andyrub18.mongo.RollingInterval
 import kotlinx.datetime.TimeZone
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals

@@ -9,7 +9,7 @@ plugins {
     id("com.vanniktech.maven.publish") version "0.37.0"
 }
 
-group = "io.github.andyruban"
+group = "io.github.andyrub18"
 version = "0.2.0"
 
 repositories {
@@ -56,7 +56,7 @@ mavenPublishing {
         signAllPublications()
     }
 
-    coordinates("io.github.andyruban", "mongo-log4j2-appender", version.toString())
+    coordinates("io.github.andyrub18", "mongo-log4j2-appender", version.toString())
     configure(
         KotlinJvm(
             javadocJar = JavadocJar.Dokka("dokkaGeneratePublicationHtml"),
@@ -78,9 +78,9 @@ mavenPublishing {
         }
         developers {
             developer {
-                id.set("AndyRuban")
+                id.set("andyrub18")
                 name.set("AndyRuban")
-                email.set("50068954+andyrub18@users.noreply.github.com")
+                url.set("https://github.com/andyrub18")
             }
         }
         scm {

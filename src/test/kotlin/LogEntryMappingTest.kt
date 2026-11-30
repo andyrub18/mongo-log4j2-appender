@@ -1,8 +1,8 @@
-package io.github.andyruban
+package io.github.andyrub18
 
-import io.github.andyruban.helpers.BsonMapping
-import io.github.andyruban.helpers.MAX_NESTING_DEPTH
-import io.github.andyruban.mongo.LogEntry
+import io.github.andyrub18.helpers.BsonMapping
+import io.github.andyrub18.helpers.MAX_NESTING_DEPTH
+import io.github.andyrub18.mongo.LogEntry
 import org.apache.logging.log4j.Level
 import org.apache.logging.log4j.core.impl.Log4jLogEvent
 import org.apache.logging.log4j.message.Message

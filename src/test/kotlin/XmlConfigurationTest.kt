@@ -1,4 +1,4 @@
-package io.github.andyruban
+package io.github.andyrub18
 
 import kotlinx.datetime.TimeZone
 import org.junit.jupiter.api.Test

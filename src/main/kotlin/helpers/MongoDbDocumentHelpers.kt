@@ -1,6 +1,6 @@
-package io.github.andyruban.helpers
+package io.github.andyrub18.helpers
 
-import io.github.andyruban.mongo.SERIALIZE_OBJECTS
+import io.github.andyrub18.mongo.SERIALIZE_OBJECTS
 import kotlinx.datetime.*
 import kotlinx.datetime.TimeZone
 import org.bson.*
