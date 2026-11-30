@@ -68,6 +68,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.random.Random
+import kotlin.time.Instant
 import org.apache.logging.log4j.core.util.Builder as Log4jBuilder
 
 @Plugin(
@@ -223,11 +224,10 @@ public class MongoDbAppender internal constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun runWorker() {
-        var currentCollection = RollingInterval.getCollectionName(baseCollectionName, rollingInterval, timeZone)
-        var currentCol: MongoCollection<LogEntry> = database.getCollection(currentCollection)
-        prepareCollection(currentCollection)
+        // Ready the current period's collection before the first event needs it
+        prepareCollection(RollingInterval.getCollectionName(baseCollectionName, rollingInterval, timeZone))
 
-        var currentBatch = ArrayList<LogEntry>(batchSize)
+        val batch = ArrayList<LogEntry>(batchSize)
 
         val flushIntervalNs = flushIntervalMs * 1_000_000L
         var nextFlushDeadline = System.nanoTime() + flushIntervalNs
@@ -247,27 +247,14 @@ public class MongoDbAppender internal constructor(
 
                     if (result != null) {
                         if (result.isClosed) closed = true
-                        else currentBatch.add(result.getOrThrow())
+                        else batch.add(result.getOrThrow())
                     }
 
                     val now2 = System.nanoTime()
                     // On close, flush whatever is left instead of waiting for the next deadline
-                    val shouldFlush = closed || currentBatch.size >= batchSize || now2 >= nextFlushDeadline
+                    val shouldFlush = closed || batch.size >= batchSize || now2 >= nextFlushDeadline
                     if (shouldFlush) {
-                        val targetCollection = RollingInterval.getCollectionName(baseCollectionName, rollingInterval, timeZone)
-                        if (targetCollection != currentCollection) {
-                            // roll collection
-                            if (currentBatch.isNotEmpty()) {
-                                flushBatchResilient(currentCol, currentBatch)
-                                currentBatch = ArrayList(batchSize)
-                            }
-                            currentCollection = targetCollection
-                            prepareCollection(currentCollection)
-                            currentCol = database.getCollection(currentCollection)
-                        } else if (currentBatch.isNotEmpty()) {
-                            flushBatchResilient(currentCol, currentBatch)
-                            currentBatch = ArrayList(batchSize)
-                        }
+                        if (batch.isNotEmpty()) writeBatch(batch)
                         nextFlushDeadline = now2 + flushIntervalNs
                     }
                 } catch (ce: CancellationException) {
@@ -277,14 +264,58 @@ public class MongoDbAppender internal constructor(
                 }
             }
 
-            if (currentBatch.isNotEmpty()) flushBatchResilient(currentCol, currentBatch)
+            if (batch.isNotEmpty()) writeBatch(batch)
         } catch (ce: CancellationException) {
-            // stop() timed out: the batch in hand never reached Mongo
-            dropped.addAndGet(currentBatch.size.toLong())
+            // stop() timed out: events still in hand never reached Mongo (writeBatch counts its own)
+            dropped.addAndGet(batch.size.toLong())
             throw ce
         } catch (t: Throwable) {
             statusLogger.error("MongoDbAppender {} final flush failed", name, t)
         }
+    }
+
+    /**
+     * Writes [batch], then empties it. Each event goes to the collection of the period it was logged in (its
+     * utcTimestamp in [timeZone]), not the period current at write time: a batch written just after
+     * midnight, or after an outage, holds events from earlier periods.
+     */
+    private suspend fun writeBatch(batch: ArrayList<LogEntry>) {
+        var unwritten = batch.size
+        try {
+            val byCollection = LinkedHashMap<String, MutableList<LogEntry>>()
+            for (entry in batch) byCollection.getOrPut(collectionNameFor(entry)) { ArrayList() }.add(entry)
+            for ((collection, entries) in byCollection) {
+                prepareCollection(collection)
+                flushBatchResilient(database.getCollection<LogEntry>(collection), entries)
+                unwritten -= entries.size
+            }
+        } catch (ce: CancellationException) {
+            // stop() timed out: the collections not yet written to never got their events
+            dropped.addAndGet(unwritten.toLong())
+            throw ce
+        } catch (t: Throwable) {
+            dropped.addAndGet(unwritten.toLong())
+            statusLogger.error("MongoDbAppender {} could not write {} events; dropping them", name, unwritten, t)
+        } finally {
+            batch.clear()
+        }
+    }
+
+    // collectionNameFor's last answer. Events logged in the same second always share a collection, and only
+    // the worker calls it, so a single remembered second saves formatting a date for nearly every event.
+    private var namedSecond = Long.MIN_VALUE
+    private var namedCollection = ""
+
+    private fun collectionNameFor(entry: LogEntry): String {
+        val millis = entry.utcTimestamp.value
+        val second = Math.floorDiv(millis, 1_000L)
+        if (second != namedSecond) {
+            namedCollection = RollingInterval.getCollectionName(
+                baseCollectionName, rollingInterval, timeZone, Instant.fromEpochMilliseconds(millis)
+            )
+            namedSecond = second
+        }
+        return namedCollection
     }
 
     /**

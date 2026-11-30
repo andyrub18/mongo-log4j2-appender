@@ -172,6 +172,29 @@ class MongoDbAppenderContainerTest {
     }
 
     @Test
+    fun `each event goes to the collection of the period it was logged in`() {
+        val collection = uniqueCollection("period")
+        val ctx = startLoggerContext(
+            mongoConfiguration(attributes(collection) + mapOf("rollingInterval" to "Day", "timeZone" to "America/Port-au-Prince"))
+        )
+        val appender = assertNotNull(ctx.mongoAppender())
+
+        // Either side of midnight in Port-au-Prince (UTC-4 in October), weeks before the batch is written.
+        // The batch is written now, in one go, so the clock at write time must not decide the collection.
+        appender.append(logEventAt("2026-10-02T03:59:59.900Z", "Oct 1, 23:59:59.900 local"))
+        appender.append(logEventAt("2026-10-02T04:00:00.100Z", "Oct 2, 00:00:00.100 local"))
+        ctx.stop()
+
+        val counts = withDatabase { db ->
+            listOf("${collection}_20261001", "${collection}_20261002")
+                .associateWith { db.getCollection<Document>(it).countDocuments() }
+        }
+        assertEquals(mapOf("${collection}_20261001" to 1L, "${collection}_20261002" to 1L), counts)
+        assertEquals(2, countLogs(collection))
+        assertEquals(0, appender.droppedEventCount)
+    }
+
+    @Test
     fun `logged objects are stored as nested documents that can be queried`() {
         val collection = uniqueCollection("nested")
         val ctx = startLoggerContext(mongoConfiguration(attributes(collection) + ("excludeFields" to "password")))

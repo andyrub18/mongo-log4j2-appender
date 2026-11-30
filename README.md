@@ -99,7 +99,7 @@ as usual. A `<Property>` element nested *inside* the appender is ignored.
 | `database` | *required* | Database name. |
 | `collection` | `logs` | Base collection name; a date suffix is added (see [Collections](#collections-and-indexes)). |
 | `rollingInterval` | `Day` | `Year`, `Month`, `Day`, `Hour` or `Minute` (case-sensitive). An unknown value means `Day`. |
-| `timeZone` | `UTC` | IANA zone used for the collection date suffix, e.g. `America/Port-au-Prince`. An unknown zone falls back to UTC with a status error. Timestamps inside documents are always UTC. |
+| `timeZone` | `UTC` | IANA zone used for the collection date suffix (the date each event was logged), e.g. `America/Port-au-Prince`. An unknown zone falls back to UTC with a status error. Timestamps inside documents are always UTC. |
 | `batchSize` | `500` | Events per insert. Minimum 1. |
 | `flushIntervalMs` | `2000` | Maximum time an event waits before its batch is written. Minimum 1. |
 | `maxQueueSize` | `8192` | Events held in memory while waiting to be written. When full, the oldest event is dropped. Minimum 256. |
@@ -218,7 +218,7 @@ with `toString()`, exactly as your console or file appenders print it. A Kotlin 
 
 ## Collections and indexes
 
-Events go to `{collection}_{suffix}`, where the suffix is the current date in `timeZone`:
+Events go to `{collection}_{suffix}`, where the suffix is the date the event was logged, in `timeZone`:
 
 | `rollingInterval` | Example collection |
 |---|---|
@@ -227,6 +227,10 @@ Events go to `{collection}_{suffix}`, where the suffix is the current date in `t
 | `Day` | `app_logs_20261002` |
 | `Hour` | `app_logs_2026100214` |
 | `Minute` | `app_logs_202610021430` |
+
+The date comes from the event's own timestamp, not from when it's written. An event logged at
+23:59:59.900 but written after midnight still goes to that day's collection, so querying one
+collection finds every event of its period.
 
 Every collection the appender writes to gets an index on `{ utcTimestamp: -1 }`, plus
 `{ <field>: 1, utcTimestamp: -1 }` for each entry in `indexedFields`. Indexes are built in the

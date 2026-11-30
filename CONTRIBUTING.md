@@ -47,8 +47,8 @@ Kotlin coding conventions recommend.
    reuses its message objects. The entry then goes into a bounded channel; when the channel is full,
    the oldest entry is dropped.
 2. A single worker coroutine (`runWorker`) collects entries into a batch and writes it when
-   `batchSize` is reached or `flushIntervalMs` passes. It switches collection when the rolling period
-   changes.
+   `batchSize` is reached or `flushIntervalMs` passes. `writeBatch` splits the batch by the collection
+   each event belongs to, which depends on the event's own timestamp, not on when it's written.
 3. `flushBatchResilient` inserts the batch unordered and retries only transient failures
    (`isTransient`). Each entry gets its `_id` in `LogEntry`, not from the driver, so a retried batch
    can't store an event twice.

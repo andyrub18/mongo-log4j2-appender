@@ -25,6 +25,10 @@ they are listed under **Changed**.
 - A malformed `connectionString` is now rejected when the configuration is read, so no appender is
   created and Log4j reports it at startup. Before, the appender was created, failed to start, and then
   discarded every event.
+- Events near a period boundary could land in the wrong rolled collection. The collection was chosen by
+  the clock when a batch was written, so events logged just after midnight could go to the previous
+  day's collection, and events still queued at midnight (after an outage, for example) to the next.
+  Each event now goes to the collection of the period it was logged in.
 
 ## [0.2.0] - 2026-10-05
 

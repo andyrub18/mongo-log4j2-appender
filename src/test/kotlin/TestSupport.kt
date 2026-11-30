@@ -74,6 +74,15 @@ internal fun LoggerContext.mongoAppender(name: String = APPENDER_NAME): MongoDbA
 
 internal fun logEvent(message: String): LogEvent = logEvent(SimpleMessage(message))
 
+/** An event logged at [instant] (ISO-8601, e.g. "2026-10-02T03:59:59.900Z") rather than now. */
+internal fun logEventAt(instant: String, message: String): LogEvent =
+    Log4jLogEvent.newBuilder()
+        .setLoggerName("test")
+        .setLevel(Level.INFO)
+        .setMessage(SimpleMessage(message))
+        .setTimeMillis(java.time.Instant.parse(instant).toEpochMilli())
+        .build()
+
 internal fun logEvent(message: Message): LogEvent =
     Log4jLogEvent.newBuilder()
         .setLoggerName("test")
