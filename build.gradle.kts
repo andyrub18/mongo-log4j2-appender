@@ -79,7 +79,7 @@ mavenPublishing {
         developers {
             developer {
                 id.set("andyrub18")
-                name.set("AndyRuban")
+                name.set("Anderson Ruban")
                 url.set("https://github.com/andyrub18")
             }
         }
