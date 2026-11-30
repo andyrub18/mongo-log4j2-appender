@@ -83,9 +83,14 @@ internal fun logEventAt(instant: String, message: String): LogEvent =
         .setTimeMillis(java.time.Instant.parse(instant).toEpochMilli())
         .build()
 
-internal fun logEvent(message: Message): LogEvent =
+internal fun logEvent(message: Message): LogEvent = logEvent("test", Level.INFO, message)
+
+internal fun logEvent(loggerName: String, level: Level, message: String): LogEvent =
+    logEvent(loggerName, level, SimpleMessage(message))
+
+private fun logEvent(loggerName: String, level: Level, message: Message): LogEvent =
     Log4jLogEvent.newBuilder()
-        .setLoggerName("test")
-        .setLevel(Level.INFO)
+        .setLoggerName(loggerName)
+        .setLevel(level)
         .setMessage(message)
         .build()

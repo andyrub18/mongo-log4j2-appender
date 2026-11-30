@@ -42,10 +42,11 @@ Kotlin coding conventions recommend.
 
 ## How an event travels
 
-1. `MongoDbAppender.append()` runs on the application's logging thread. `LogEntry.fromLogEvent()`
-   converts the event to BSON immediately, because logged objects can change afterwards and Log4j
-   reuses its message objects. The entry then goes into a bounded channel; when the channel is full,
-   the oldest entry is dropped.
+1. `MongoDbAppender.append()` runs on the application's logging thread. It first ignores the MongoDB
+   driver's own events below `WARN` (`isDriverChatter`), which would otherwise feed back into the
+   appender. `LogEntry.fromLogEvent()` then converts the event to BSON immediately, because logged
+   objects can change afterwards and Log4j reuses its message objects. The entry goes into a bounded
+   channel; when the channel is full, the oldest entry is dropped.
 2. A single worker coroutine (`runWorker`) collects entries into a batch and writes it when
    `batchSize` is reached or `flushIntervalMs` passes. `writeBatch` splits the batch by the collection
    each event belongs to, which depends on the event's own timestamp, not on when it's written.

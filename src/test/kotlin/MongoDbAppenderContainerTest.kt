@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.TimeZone
+import org.apache.logging.log4j.Level
 import org.bson.Document
 import org.junit.jupiter.api.Test
 import org.testcontainers.junit.jupiter.Container
@@ -191,6 +192,33 @@ class MongoDbAppenderContainerTest {
         }
         assertEquals(mapOf("${collection}_20261001" to 1L, "${collection}_20261002" to 1L), counts)
         assertEquals(2, countLogs(collection))
+        assertEquals(0, appender.droppedEventCount)
+    }
+
+    @Test
+    fun `the MongoDB driver's own events below WARN are not stored`() {
+        val collection = uniqueCollection("driverlogs")
+        val ctx = startLoggerContext(mongoConfiguration(attributes(collection)))
+        val appender = assertNotNull(ctx.mongoAppender())
+
+        // What the driver logs while this appender writes. Stored, each write would produce more of them.
+        appender.append(logEvent("org.mongodb.driver.protocol.command", Level.DEBUG, "Command \"insert\" succeeded"))
+        appender.append(logEvent("org.mongodb.driver.connection", Level.INFO, "Connection created"))
+        appender.append(logEvent("org.mongodb.driver", Level.TRACE, "the driver's root logger"))
+        // A driver warning is a real problem worth keeping, and an application's DEBUG events are its own
+        appender.append(logEvent("org.mongodb.driver.cluster", Level.WARN, "Server selection is taking long"))
+        appender.append(logEvent("com.example.orders", Level.DEBUG, "order 42 validated"))
+        ctx.stop()
+
+        val stored = withDatabase { db ->
+            db.listCollectionNames().toList()
+                .filter { it.startsWith("${collection}_") }
+                .flatMap { db.getCollection<Document>(it).find().toList() }
+                .map { it.getString("loggerName") }
+        }
+        assertEquals(setOf("org.mongodb.driver.cluster", "com.example.orders"), stored.toSet())
+        assertEquals(2, stored.size)
+        // Ignored, not lost
         assertEquals(0, appender.droppedEventCount)
     }
 
