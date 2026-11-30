@@ -20,6 +20,11 @@ they are listed under **Changed**.
   and record components are now stored.
 - `Optional` values were stored as empty documents. They are now stored as their value, or `null` when
   empty.
+- An appender that failed to start discarded every event without counting it in `droppedEventCount`.
+  Those events are now counted, and the appender reports once that it isn't running.
+- A malformed `connectionString` is now rejected when the configuration is read, so no appender is
+  created and Log4j reports it at startup. Before, the appender was created, failed to start, and then
+  discarded every event.
 
 ## [0.2.0] - 2026-10-05
 

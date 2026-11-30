@@ -7,9 +7,6 @@ import com.mongodb.kotlin.client.coroutine.MongoCollection
 import io.github.andyrub18.mongo.LogEntry
 import kotlinx.coroutines.runBlocking
 import org.apache.logging.log4j.Level
-import org.apache.logging.log4j.status.StatusData
-import org.apache.logging.log4j.status.StatusListener
-import org.apache.logging.log4j.status.StatusLogger
 import org.bson.BsonDocument
 import org.bson.BsonDouble
 import org.bson.BsonInt32
@@ -18,7 +15,6 @@ import org.junit.jupiter.api.Test
 import org.reactivestreams.Publisher
 import org.reactivestreams.Subscription
 import java.lang.reflect.Proxy
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -86,22 +82,10 @@ class RetryPolicyTest {
 
     @Test
     fun `a dropped batch is reported through Log4j's status logger`() {
-        val captured = CopyOnWriteArrayList<StatusData>()
-        val listener = object : StatusListener {
-            override fun log(data: StatusData) {
-                captured += data
-            }
-
-            override fun getStatusLevel(): Level = Level.WARN
-            override fun close() {}
-        }
         val badValue = commandError(2, "BadValue", "cannot use 'w' > 1 when a host is not replicated")
 
-        StatusLogger.getLogger().registerListener(listener)
-        try {
+        val captured = captureStatus {
             runBlocking { appender.flushBatchResilient(FailingCollection(badValue).collection, batch) }
-        } finally {
-            StatusLogger.getLogger().removeListener(listener)
         }
 
         val report = captured.single { it.message.formattedMessage.startsWith("MongoDbAppender retry ") }

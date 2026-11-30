@@ -13,6 +13,7 @@ import com.mongodb.MongoTimeoutException
 import com.mongodb.WriteConcern
 import com.mongodb.bulk.BulkWriteError
 import com.mongodb.client.model.InsertManyOptions
+import com.mongodb.spi.dns.DnsClient
 import com.mongodb.kotlin.client.coroutine.MongoClient
 import com.mongodb.kotlin.client.coroutine.MongoCollection
 import com.mongodb.kotlin.client.coroutine.MongoDatabase
@@ -63,6 +64,7 @@ import org.apache.logging.log4j.core.config.plugins.validation.constraints.Requi
 import org.apache.logging.log4j.status.StatusLogger
 import java.util.HashSet
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.random.Random
@@ -98,12 +100,13 @@ public class MongoDbAppender internal constructor(
     private var worker: Job? = null
 
     private val dropped = AtomicLong(0)
+    private val notRunningReported = AtomicBoolean(false)
     private val verifiedCollections = HashSet<String>() // avoid redundant checks
     private val mapping = BsonMapping(serializeObjects, excludeFields)
 
     /**
      * Events that never reached MongoDB: queue overflow, documents the server rejected, inserts that failed
-     * every retry, or a shutdown timeout.
+     * every retry, a shutdown timeout, or the appender having failed to start.
      */
     public val droppedEventCount: Long get() = dropped.get()
 
@@ -131,14 +134,23 @@ public class MongoDbAppender internal constructor(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             worker = scope.launch { runWorker() }
         } catch (t: Throwable) {
+            // The channel is never created, so append() counts every event as dropped from here on
             statusLogger.error("MongoDbAppender {} failed to start", name, t)
+            if (this::client.isInitialized) runCatching { client.close() }
         }
         super.start()
     }
 
     override fun append(event: LogEvent?) {
         if (event == null) return
-        if(!this::channel.isInitialized) return
+        if (!this::channel.isInitialized) {
+            // start() failed: no worker will ever write this event
+            dropped.incrementAndGet()
+            if (notRunningReported.compareAndSet(false, true)) {
+                statusLogger.error("MongoDbAppender {} is not running because it failed to start; dropping log events", name)
+            }
+            return
+        }
 
         val entry = try {
             LogEntry.fromLogEvent(event, mapping, includeLocation)
@@ -469,6 +481,15 @@ public class MongoDbAppender internal constructor(
             val connectionString = connectionString
             val database = database
             if (name.isNullOrBlank() || connectionString.isNullOrBlank() || database.isNullOrBlank()) return null
+            // Rejected here, like a missing attribute, rather than in start(): an appender that can never connect
+            // would only drop events. The driver's message names the problem; the string itself may hold a password.
+            // Syntax only: OFFLINE_DNS keeps a mongodb+srv:// string from triggering a DNS lookup here.
+            try {
+                ConnectionString(connectionString, OFFLINE_DNS)
+            } catch (e: IllegalArgumentException) {
+                statusLogger.error("MongoDbAppender {}: invalid connectionString: {}", name, e.message)
+                return null
+            }
             val interval = runCatching { RollingInterval.valueOf(rollingInterval) }.getOrDefault(RollingInterval.Day)
             val zone = runCatching { TimeZone.of(timeZone) }.getOrElse {
                 // Keep logging (in UTC-named collections) rather than losing the appender over a typo
@@ -500,6 +521,10 @@ public class MongoDbAppender internal constructor(
         // Log4j's own diagnostics channel: shown according to <Configuration status="...">, where ERROR is the
         // default. Lost events are logged at ERROR, problems the appender works around at WARN.
         private val statusLogger = StatusLogger.getLogger()
+
+        // Answers every DNS query with no records. Parsing a mongodb+srv:// string otherwise looks up its TXT
+        // record, which would put network I/O, and its failures, into reading the configuration.
+        private val OFFLINE_DNS = DnsClient { _, _ -> emptyList() }
 
         @PluginBuilderFactory
         @JvmStatic

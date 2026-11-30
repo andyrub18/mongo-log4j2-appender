@@ -12,8 +12,10 @@ import io.github.andyrub18.mongo.SHUTDOWN_TIMEOUT_MS
 import io.github.andyrub18.mongo.TIME_ZONE
 import io.github.andyrub18.mongo.WRITE_CONCERN
 import kotlinx.datetime.TimeZone
+import org.apache.logging.log4j.Level
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -114,6 +116,64 @@ class MongoDbAppenderTest {
         } finally {
             ctx.stop()
         }
+    }
+
+    @Test
+    fun `a malformed connectionString creates no appender, and the error leaves the string out`() {
+        // The port is not a number. The password must not reach the status log.
+        val malformed = "mongodb://alice:s3cret@db.example.com:notaport/"
+
+        val status = captureStatus {
+            val ctx = startLoggerContext(mongoConfiguration(mapOf("connectionString" to malformed, "database" to "test")))
+            try {
+                assertNull(ctx.mongoAppender())
+            } finally {
+                ctx.stop()
+            }
+        }
+
+        val report = status.single { it.text.startsWith("MongoDbAppender $APPENDER_NAME: invalid connectionString") }
+        assertEquals(Level.ERROR, report.level)
+        assertFalse(status.any { "s3cret" in it.text }, "the password reached the status log")
+    }
+
+    @Test
+    fun `checking a mongodb+srv connectionString does no DNS lookup`() {
+        // Parsing a mongodb+srv:// string normally looks up the host's TXT record. Doing that while Log4j
+        // reads its configuration would put network I/O, and DNS failures that lose the appender, there;
+        // the lookup belongs to start(), where a failure is counted and reported.
+        val host = "cluster0.build-check.example"
+
+        val appender = MongoDbAppender.newBuilder()
+            .setName("srv")
+            .setConnectionString("mongodb+srv://$host/")
+            .setDatabase("test")
+            .build()
+
+        assertNotNull(appender)
+        assertFalse(RecordingDnsClientProvider.queried.any { host in it }, "build() looked up $host")
+    }
+
+    @Test
+    fun `events that arrive after a failed start are counted as dropped and reported once`() {
+        // Built directly, past the builder's checks, so start() itself fails, as it would for any
+        // problem the builder can't foresee
+        val appender = MongoDbAppender(
+            name = "broken", filter = null, connectionString = "not a connection string", databaseName = "test",
+            baseCollectionName = "logs", rollingInterval = RollingInterval.Day, batchSize = 10,
+            flushIntervalMs = 1_000, maxQueueSize = 256, writeConcernStr = "W1"
+        )
+
+        val status = captureStatus {
+            appender.start()
+            repeat(5) { appender.append(logEvent("event $it")) }
+            appender.stop()
+        }
+
+        assertEquals(5, appender.droppedEventCount)
+        val notRunning = status.filter { it.text.startsWith("MongoDbAppender broken is not running") }
+        assertEquals(1, notRunning.size, "expected one report, not one per event")
+        assertEquals(Level.ERROR, notRunning.single().level)
     }
 
     @Test
