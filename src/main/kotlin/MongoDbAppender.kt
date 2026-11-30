@@ -33,7 +33,7 @@ import io.github.andyrub18.mongo.TIME_ZONE
 import io.github.andyrub18.mongo.WRITE_CONCERN
 import io.github.andyrub18.helpers.BsonMapping
 import io.github.andyrub18.helpers.ensureLogIndexes
-import io.github.andyrub18.helpers.verifyCollectionExists
+import io.github.andyrub18.helpers.createCollectionIfMissing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +103,7 @@ public class MongoDbAppender internal constructor(
 
     private val dropped = AtomicLong(0)
     private val notRunningReported = AtomicBoolean(false)
-    private val verifiedCollections = HashSet<String>() // avoid redundant checks
+    private val preparedCollections = HashSet<String>() // touched only by the worker
     private val mapping = BsonMapping(serializeObjects, excludeFields)
 
     /**
@@ -124,7 +124,7 @@ public class MongoDbAppender internal constructor(
             client = MongoClient.create(settings)
             database = client
                 .getDatabase(databaseName)
-                .withWriteConcern(parseWriteConcern(writeConcernStr))
+                .withWriteConcern(writeConcernStr?.let(::writeConcernNamed) ?: WriteConcern.W1)
 
             channel = Channel(
                 capacity = maxQueueSize,
@@ -205,13 +205,17 @@ public class MongoDbAppender internal constructor(
         return true
     }
 
-    /** Once per collection: make sure it exists, then build its indexes in the background. */
+    /** Once per collection: create it if needed, then build its indexes in the background. */
     private suspend fun prepareCollection(name: String) {
-        if (!verifiedCollections.add(name)) return
-        runCatching { database.verifyCollectionExists(name) }
-            .onFailure { t ->
-                statusLogger.warn("MongoDbAppender {} could not check collection {} (continuing)", this.name, name, t)
-            }
+        if (!preparedCollections.add(name)) return
+        // Created here, before its indexes and its first insert, so those two never race to create it implicitly
+        try {
+            database.createCollectionIfMissing(name)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            statusLogger.warn("MongoDbAppender {} could not create collection {} (continuing)", this.name, name, t)
+        }
         // Not awaited: indexing an existing large collection (e.g. the current month's, on first upgrade) can take
         // minutes, and the worker must keep draining the queue meanwhile. On a new collection it is instant.
         scope.launch {
@@ -400,17 +404,6 @@ public class MongoDbAppender internal constructor(
         else -> false
     }
 
-    private fun parseWriteConcern(value: String?): WriteConcern {
-        return when (value?.trim()?.uppercase()) {
-            "ACKNOWLEDGED", "W1" -> WriteConcern.W1
-            "W2" -> WriteConcern.W2
-            "W3" -> WriteConcern.W3
-            "MAJORITY" -> WriteConcern.MAJORITY
-            "UNACKNOWLEDGED", "W0" -> WriteConcern.UNACKNOWLEDGED
-            else -> WriteConcern.W1
-        }
-    }
-
     /**
      * Log4j injects only the attributes present in the configuration and leaves the other fields alone,
      * so the initializers below are the real defaults (a @PluginFactory with Kotlin default arguments
@@ -535,7 +528,20 @@ public class MongoDbAppender internal constructor(
                 statusLogger.error("MongoDbAppender {}: invalid connectionString: {}", name, e.message)
                 return null
             }
-            val interval = runCatching { RollingInterval.valueOf(rollingInterval) }.getOrDefault(RollingInterval.Day)
+            // Like timeZone below, a typo is reported and falls back to the default instead of losing the appender
+            val interval = RollingInterval.entries.firstOrNull { it.name.equals(rollingInterval.trim(), ignoreCase = true) }
+                ?: RollingInterval.Day.also {
+                    statusLogger.error("MongoDbAppender {}: unknown rollingInterval '{}', using Day", name, rollingInterval)
+                }
+            if (interval == RollingInterval.Minute) {
+                statusLogger.warn(
+                    "MongoDbAppender {}: rollingInterval Minute creates 1,440 collections a day, each with its own indexes",
+                    name
+                )
+            }
+            if (writeConcernNamed(writeConcern) == null) {
+                statusLogger.error("MongoDbAppender {}: unknown writeConcern '{}', using W1", name, writeConcern)
+            }
             val zone = runCatching { TimeZone.of(timeZone) }.getOrElse {
                 // Keep logging (in UTC-named collections) rather than losing the appender over a typo
                 statusLogger.error("MongoDbAppender {}: unknown timeZone '{}', using UTC", name, timeZone)
@@ -570,6 +576,16 @@ public class MongoDbAppender internal constructor(
         // Answers every DNS query with no records. Parsing a mongodb+srv:// string otherwise looks up its TXT
         // record, which would put network I/O, and its failures, into reading the configuration.
         private val OFFLINE_DNS = DnsClient { _, _ -> emptyList() }
+
+        /** The write concern a writeConcern attribute names, in any letter case, or null if it names none. */
+        private fun writeConcernNamed(value: String): WriteConcern? = when (value.trim().uppercase()) {
+            "ACKNOWLEDGED", "W1" -> WriteConcern.W1
+            "W2" -> WriteConcern.W2
+            "W3" -> WriteConcern.W3
+            "MAJORITY" -> WriteConcern.MAJORITY
+            "UNACKNOWLEDGED", "W0" -> WriteConcern.UNACKNOWLEDGED
+            else -> null
+        }
 
         // The MongoDB driver's loggers: org.mongodb.driver.cluster, .connection, .protocol.command, ...
         private const val DRIVER_LOGGER = "org.mongodb.driver"

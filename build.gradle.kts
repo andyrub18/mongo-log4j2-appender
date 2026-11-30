@@ -19,7 +19,6 @@ repositories {
 dependencies {
     // Do not force log4j-core on consumers; they already have it
     compileOnly("org.apache.logging.log4j:log4j-core:2.26.1")
-    annotationProcessor("org.apache.logging.log4j:log4j-core:2.26.1")
     kapt("org.apache.logging.log4j:log4j-core:2.26.1")
 
     // The public API (the appender and its builder) is built on Log4j types

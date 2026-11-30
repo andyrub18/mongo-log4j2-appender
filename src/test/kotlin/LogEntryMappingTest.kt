@@ -203,6 +203,26 @@ class LogEntryMappingTest {
         assertEquals(BsonInt32(7), stored["byte"])
     }
 
+    class Declined : RuntimeException("card declined")
+
+    @Test
+    fun `exceptionType is the JVM class name, as in the stack trace`() {
+        // An anonymous class has no Kotlin qualified name; a nested one has a different one (Outer.Inner)
+        for (thrown in listOf(object : IllegalStateException("boom") {}, Declined())) {
+            val event = Log4jLogEvent.newBuilder()
+                .setLoggerName("test")
+                .setLevel(Level.ERROR)
+                .setMessage(ParameterizedMessage("failed"))
+                .setThrown(thrown)
+                .build()
+
+            val exception = assertNotNull(LogEntry.fromLogEvent(event).exception)
+
+            assertEquals(BsonString(thrown.javaClass.name), exception["exceptionType"])
+            assertTrue(exception.getString("stackTrace").value.startsWith(thrown.javaClass.name))
+        }
+    }
+
     @Test
     fun `structured data metadata is nested under sd so it can be queried`() {
         val message = StructuredDataMessage("Audit@32473", "login ok", "Audit").with("user", "alice")

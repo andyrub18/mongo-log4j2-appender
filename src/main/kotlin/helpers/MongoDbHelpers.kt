@@ -1,32 +1,25 @@
 package io.github.andyrub18.helpers
 
-import com.mongodb.client.model.CreateCollectionOptions
+import com.mongodb.MongoCommandException
 import com.mongodb.client.model.IndexModel
 import com.mongodb.client.model.Indexes
 import com.mongodb.kotlin.client.coroutine.MongoDatabase
 import kotlinx.coroutines.flow.toList
 import org.bson.BsonDocument
 
-/**
- * Checks if a collection with the given name exists in the database.
- */
-internal suspend fun MongoDatabase.collectionExists(collectionName: String): Boolean {
-    val collections = this.listCollectionNames().toList()
-    return collections.contains(collectionName)
-}
+// The server's error code for creating a collection that already exists
+private const val NAMESPACE_EXISTS = 48
 
 /**
- * Verifies the collection exists. If it doesn't, create it using the Collection Creation Options provided.
+ * Creates the collection unless it already exists. One command, where listing every collection name first
+ * would cost more with each collection the database holds.
  */
-internal suspend fun MongoDatabase.verifyCollectionExists(
-    collectionName: String,
-    createOptions: CreateCollectionOptions = CreateCollectionOptions()
-) {
-    if (this.collectionExists(collectionName)) return
-
-    runCatching {
-        this.createCollection(collectionName, createOptions)
-    } // handled
+internal suspend fun MongoDatabase.createCollectionIfMissing(collectionName: String) {
+    try {
+        createCollection(collectionName)
+    } catch (e: MongoCommandException) {
+        if (e.errorCode != NAMESPACE_EXISTS) throw e
+    }
 }
 
 /**

@@ -98,12 +98,12 @@ as usual. A `<Property>` element nested *inside* the appender is ignored.
 | `connectionString` | *required* | MongoDB connection string. Hidden from Log4j's debug output. |
 | `database` | *required* | Database name. |
 | `collection` | `logs` | Base collection name; a date suffix is added (see [Collections](#collections-and-indexes)). |
-| `rollingInterval` | `Day` | `Year`, `Month`, `Day`, `Hour` or `Minute` (case-sensitive). An unknown value means `Day`. |
+| `rollingInterval` | `Day` | `Year`, `Month`, `Day`, `Hour` or `Minute`, in any letter case. An unknown value falls back to `Day` with a status error. `Minute` creates 1,440 collections a day and is reported as a status warning. |
 | `timeZone` | `UTC` | IANA zone used for the collection date suffix (the date each event was logged), e.g. `America/Port-au-Prince`. An unknown zone falls back to UTC with a status error. Timestamps inside documents are always UTC. |
 | `batchSize` | `500` | Events per insert. Minimum 1. |
 | `flushIntervalMs` | `2000` | Maximum time an event waits before its batch is written. Minimum 1. |
 | `maxQueueSize` | `8192` | Events held in memory while waiting to be written. When full, the oldest event is dropped. Minimum 256. |
-| `writeConcern` | `W1` | `W1` (or `ACKNOWLEDGED`), `W2`, `W3`, `MAJORITY`, `W0` (or `UNACKNOWLEDGED`), case-insensitive. With `W0` the server reports no errors, so documents it rejects are lost silently. |
+| `writeConcern` | `W1` | `W1` (or `ACKNOWLEDGED`), `W2`, `W3`, `MAJORITY`, `W0` (or `UNACKNOWLEDGED`), case-insensitive. An unknown value falls back to `W1` with a status error. With `W0` the server reports no errors, so documents it rejects are lost silently. |
 | `shutdownTimeoutMs` | `10000` | How long shutdown waits for queued events to be written before discarding them. `0` means don't wait. |
 | `serializeObjects` | `true` | Store logged objects as nested documents of their properties (see [How values are stored](#how-values-are-stored)). `false` stores their `toString()`. |
 | `excludeFields` | *(none)* | Comma-separated field names left out of stored documents at any depth. Case-insensitive; `*` matches any characters, so `*token` also drops `apiToken`. |
