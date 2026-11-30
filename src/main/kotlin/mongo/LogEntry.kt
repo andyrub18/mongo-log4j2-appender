@@ -154,7 +154,9 @@ internal data class LogEntry(
 
                         loggedObject !== NO_OBJECT -> {
                             // An exception is stored once, under exception
-                            if (loggedObject is Throwable && exception != null && loggedObject.isSameExceptionAs(exception)) BsonDocument()
+                            val isTheException = loggedObject is Throwable && exception != null &&
+                                    loggedObject.isSameExceptionAs(exception)
+                            if (isTheException) BsonDocument()
                             else BsonDocument().append("object", loggedObject.toBsonValueSafe(mapping))
                         }
 
@@ -173,9 +175,10 @@ internal data class LogEntry(
                             val thrown = msg.throwable
                             val params = msg.parameters?.let { p ->
                                 val last = p.lastOrNull()
-                                if (thrown != null && last is Throwable && last.isSameExceptionAs(thrown)) p.copyOf(p.size - 1) else p
+                                val trailing = thrown != null && last is Throwable && last.isSameExceptionAs(thrown)
+                                if (trailing) p.copyOf(p.size - 1) else p
                             }
-                            if (params != null && params.isNotEmpty()) {
+                            if (!params.isNullOrEmpty()) {
                                 val arr = BsonArray()
                                 for (p in params) arr.add(p.toBsonValueSafe(mapping))
                                 BsonDocument().append("args", arr)

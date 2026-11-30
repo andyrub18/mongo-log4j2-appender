@@ -93,7 +93,7 @@ Every option is an attribute of the `<MongoDbAppender>` element. `${...}` proper
 as usual. A `<Property>` element nested *inside* the appender is ignored.
 
 | Attribute | Default | Description |
-|---|---|---|
+| --- | --- | --- |
 | `name` | *required* | Appender name. |
 | `connectionString` | *required* | MongoDB connection string. Hidden from Log4j's debug output. |
 | `database` | *required* | Database name. |
@@ -173,7 +173,7 @@ only when one was logged, and `source` only with `includeLocation="true"`.
 ### What goes in `properties`
 
 | Message | `properties` |
-|---|---|
+| --- | --- |
 | `log.info("text {} {}", a, b)` | `args: [a, b]` |
 | `log.info(obj)`, `ObjectMessage(obj)` | `object: obj` |
 | `log.error(e)` | `{}`; `e` goes under `exception` |
@@ -185,7 +185,7 @@ only when one was logged, and `source` only with `includeLocation="true"`.
 ### How values are stored
 
 | Value | Stored as |
-|---|---|
+| --- | --- |
 | `String`, `Boolean`, numbers (`Byte`, `Short`, `Int`, `Long`, `Float`, `Double`, unsigned types) | the matching BSON type |
 | `BigDecimal`, `BigInteger` | `Decimal128` |
 | `java.time.Instant`, `ZonedDateTime`, `OffsetDateTime`, `java.util.Date`, `Calendar`, `kotlin.time.Instant` | BSON date (millisecond precision) |
@@ -223,7 +223,7 @@ with `toString()`, exactly as your console or file appenders print it. A Kotlin 
 Events go to `{collection}_{suffix}`, where the suffix is the date the event was logged, in `timeZone`:
 
 | `rollingInterval` | Example collection |
-|---|---|
+| --- | --- |
 | `Year` | `app_logs_2026` |
 | `Month` | `app_logs_202610` |
 | `Day` | `app_logs_20261002` |
@@ -239,6 +239,11 @@ Every collection the appender writes to gets an index on `{ utcTimestamp: -1 }`,
 background: indexing a large existing collection never stops events from being written, and on a new
 collection it is instant. Each extra index makes inserts a little slower, so only index fields you
 filter on.
+
+If MongoDB can't be reached when a collection is first used, the appender keeps trying to build its
+indexes in the background until it succeeds or stops. The wait between attempts doubles, up to a
+minute. It reports the first failure at `WARN`. An error that another attempt can't fix, such as
+missing permissions or an invalid `indexedFields` entry, is reported once and not retried.
 
 ### Example queries
 

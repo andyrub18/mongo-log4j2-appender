@@ -167,7 +167,9 @@ class MongoDbAppenderContainerTest {
         val after = RollingInterval.getCollectionName(collection, RollingInterval.Hour, tokyo)
 
         // before/after: tolerate the test running across an hour boundary
-        val created = withDatabase { db -> db.listCollectionNames().toList().filter { it.startsWith("${collection}_") } }
+        val created = withDatabase { db ->
+            db.listCollectionNames().toList().filter { it.startsWith("${collection}_") }
+        }
         assertTrue(created.isNotEmpty() && created.all { it in setOf(before, after) }, "got $created, expected $before")
         assertEquals(1, countLogs(collection))
     }
@@ -176,7 +178,9 @@ class MongoDbAppenderContainerTest {
     fun `each event goes to the collection of the period it was logged in`() {
         val collection = uniqueCollection("period")
         val ctx = startLoggerContext(
-            mongoConfiguration(attributes(collection) + mapOf("rollingInterval" to "Day", "timeZone" to "America/Port-au-Prince"))
+            mongoConfiguration(
+                attributes(collection) + mapOf("rollingInterval" to "Day", "timeZone" to "America/Port-au-Prince")
+            )
         )
         val appender = assertNotNull(ctx.mongoAppender())
 
@@ -243,7 +247,8 @@ class MongoDbAppenderContainerTest {
                         .toList()
         }
         // The single {} argument of "order placed {}"
-        fun Document.loggedOrder() = get("properties", Document::class.java).getList("args", Document::class.java).single()
+        fun Document.loggedOrder() =
+            get("properties", Document::class.java).getList("args", Document::class.java).single()
 
         assertEquals(1, found.size)
         assertEquals(listOf(42), placedOnOct2.map { it.loggedOrder().getInteger("id") })
@@ -271,11 +276,17 @@ class MongoDbAppenderContainerTest {
         val paidByAlice = withDatabase { db ->
             val name = db.listCollectionNames().toList().first { it.startsWith("${collection}_") }
             db.getCollection<Document>(name)
-                .find(Filters.and(Filters.eq("properties.args.customer.name", "alice"), Filters.eq("properties.args.paid", true)))
+                .find(
+                    Filters.and(
+                        Filters.eq("properties.args.customer.name", "alice"),
+                        Filters.eq("properties.args.paid", true)
+                    )
+                )
                 .toList()
         }
 
-        val order = paidByAlice.single().get("properties", Document::class.java).getList("args", Document::class.java).single()
+        val order = paidByAlice.single().get("properties", Document::class.java)
+            .getList("args", Document::class.java).single()
         assertEquals(42L, order.getLong("id"))
         assertEquals(setOf("name"), order.get("customer", Document::class.java).keys)
     }
@@ -301,6 +312,56 @@ class MongoDbAppenderContainerTest {
     }
 
     @Test
+    fun `indexes are built once MongoDB is reachable, even if it wasn't when the collection was first used`() {
+        // A server of its own: freezing the shared one would stall the other tests
+        MongoDBContainer("mongo:8").use { server ->
+            server.start()
+            val collection = uniqueCollection("late")
+            val name = RollingInterval.getCollectionName(collection, RollingInterval.Year)
+            // While the server is frozen, every attempt gives up after half a second
+            val url = "mongodb://${server.host}:${server.getMappedPort(27017)}/?directConnection=true" +
+                    "&serverSelectionTimeoutMS=500&connectTimeoutMS=500&heartbeatFrequencyMS=500"
+            val docker = server.dockerClient
+
+            docker.pauseContainerCmd(server.containerId).exec()
+            var paused = true
+            val ctx = startLoggerContext(
+                mongoConfiguration(
+                    mapOf(
+                        "connectionString" to url, "database" to DATABASE, "collection" to collection,
+                        "rollingInterval" to "Year", "batchSize" to 10_000, "flushIntervalMs" to 600_000,
+                    )
+                )
+            )
+            try {
+                // Long enough for the first index build to fail against the frozen server
+                Thread.sleep(2_000)
+                docker.unpauseContainerCmd(server.containerId).exec()
+                paused = false
+
+                val deadline = System.nanoTime() + 20_000_000_000L
+                var keys: Set<Document>
+                do {
+                    keys = runBlocking {
+                        MongoClient.create(url).use { client ->
+                            runCatching {
+                                client.getDatabase(DATABASE).getCollection<Document>(name).listIndexes().toList()
+                                    .map { it.get("key", Document::class.java) }.toSet()
+                            }.getOrDefault(emptySet())
+                        }
+                    }
+                    if (Document("utcTimestamp", -1) in keys) break
+                    Thread.sleep(250)
+                } while (System.nanoTime() < deadline)
+                assertTrue(Document("utcTimestamp", -1) in keys, "no utcTimestamp index on $name; indexes: $keys")
+            } finally {
+                if (paused) docker.unpauseContainerCmd(server.containerId).exec()
+                ctx.stop()
+            }
+        }
+    }
+
+    @Test
     fun `collections get a utcTimestamp index plus one per indexedFields entry`() {
         val collection = uniqueCollection("indexed")
         val name = RollingInterval.getCollectionName(collection, RollingInterval.Year)
@@ -323,7 +384,8 @@ class MongoDbAppenderContainerTest {
             var keys: Set<Document>
             do {
                 keys = withDatabase { db ->
-                    db.getCollection<Document>(name).listIndexes().toList().map { it.get("key", Document::class.java) }.toSet()
+                    db.getCollection<Document>(name).listIndexes().toList()
+                        .map { it.get("key", Document::class.java) }.toSet()
                 }
                 if (keys == expected) break
                 Thread.sleep(100)

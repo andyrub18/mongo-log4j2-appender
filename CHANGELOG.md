@@ -23,6 +23,9 @@ they are listed under **Changed**.
 
 - An unknown `rollingInterval` or `writeConcern` fell back to `Day` or `W1` without a word. It's now
   reported as a status error, as an unknown `timeZone` already was.
+- A collection first used while MongoDB was unreachable, at startup for example, never got its indexes
+  until the next period or a restart: the index build was tried once. It's now retried in the
+  background, with the wait doubling up to a minute, until it succeeds or the appender stops.
 - Java objects were stored as empty documents. Only public fields were read, and plain Java classes
   (including Lombok-generated ones) and records keep theirs private. Their public getters, public fields
   and record components are now stored.

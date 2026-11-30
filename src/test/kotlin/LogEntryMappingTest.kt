@@ -285,7 +285,9 @@ class LogEntryMappingTest {
     fun `the getter of an excluded Java property is never called`() {
         JavaCustomer.PASSWORD_READS.set(0)
 
-        val stored = storedArgs(JavaCustomer("alice", "s3cret"), mapping = BsonMapping(excludeFields = listOf("password")))
+        val stored = storedArgs(
+            JavaCustomer("alice", "s3cret"), mapping = BsonMapping(excludeFields = listOf("password"))
+        )
 
         assertEquals(BsonDocument("name", BsonString("alice")), stored[0])
         assertEquals(0, JavaCustomer.PASSWORD_READS.get())
@@ -293,7 +295,10 @@ class LogEntryMappingTest {
 
     @Test
     fun `a Java record is stored by its components`() {
-        assertEquals(BsonDocument("qty", BsonInt32(2)).append("sku", BsonString("A1")), storedArgs(JavaLine("A1", 2))[0])
+        assertEquals(
+            BsonDocument("qty", BsonInt32(2)).append("sku", BsonString("A1")),
+            storedArgs(JavaLine("A1", 2))[0]
+        )
     }
 
     @Test
@@ -325,7 +330,8 @@ class LogEntryMappingTest {
             log.info(text) // a String passed as an object
         }
 
-        assertEquals(BsonDocument("object", BsonDocument("owner", BsonString("alice")).append("password", BsonString("s3cret"))), byObject.properties)
+        val account = BsonDocument("owner", BsonString("alice")).append("password", BsonString("s3cret"))
+        assertEquals(BsonDocument("object", account), byObject.properties)
         assertEquals(BsonDocument("object", BsonString("just text")), byString.properties)
     }
 
@@ -350,7 +356,10 @@ class LogEntryMappingTest {
     fun `a message with placeholders still stores its arguments under args`() {
         val (entry) = entriesLoggedThrough { log -> log.info("order {}", JavaLine("A1", 2)) }
 
-        assertEquals(BsonDocument("qty", BsonInt32(2)).append("sku", BsonString("A1")), entry.properties.getArray("args").single())
+        assertEquals(
+            BsonDocument("qty", BsonInt32(2)).append("sku", BsonString("A1")),
+            entry.properties.getArray("args").single()
+        )
     }
 
     // JDK classes: their getters may have side effects, so they're never called
@@ -361,7 +370,10 @@ class LogEntryMappingTest {
         val address = InetSocketAddress.createUnresolved("db.example.com", 27017)
 
         assertEquals(
-            BsonArray(listOf("https://example.com/orders/42", "fr_CA", "America/Port-au-Prince", address.toString(), "P3D").map(::BsonString)),
+            BsonArray(
+                listOf("https://example.com/orders/42", "fr_CA", "America/Port-au-Prince", address.toString(), "P3D")
+                    .map(::BsonString)
+            ),
             storedArgs(url, Locale.CANADA_FRENCH, ZoneId.of("America/Port-au-Prince"), address, Period.ofDays(3))
         )
     }
@@ -372,7 +384,9 @@ class LogEntryMappingTest {
         val doubleAdder = DoubleAdder().apply { add(1.5) }
 
         assertEquals(
-            BsonArray(listOf(BsonInt32(5), BsonInt64(7), BsonBoolean.TRUE, BsonInt64(3), BsonDouble(1.5), BsonString("x"))),
+            BsonArray(
+                listOf(BsonInt32(5), BsonInt64(7), BsonBoolean.TRUE, BsonInt64(3), BsonDouble(1.5), BsonString("x"))
+            ),
             storedArgs(AtomicInteger(5), AtomicLong(7), AtomicBoolean(true), adder, doubleAdder, AtomicReference("x"))
         )
     }
