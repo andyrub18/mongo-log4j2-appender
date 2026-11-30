@@ -7,6 +7,21 @@ they are listed under **Changed**.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
+### Upgrading from 0.2.0
+
+- Depend on `io.github.andyrub18:mongo-log4j2-appender:0.3.0`, now on Maven Central. Log4j configuration
+  files need no change. Code that calls `MongoDbAppender.newBuilder()` needs the new import.
+- Several fixes change what gets stored, so queries and dashboards built on 0.2.0 documents may need
+  updating:
+  - what `log.info(obj)` logs is under `properties.object`, not `properties.args`;
+  - `log.error(e)` fills `exception`, with its stack trace, instead of `properties.args`;
+  - Java objects and JDK types that were stored as `{}` now have content;
+  - `exceptionType` of a nested exception class reads `Outer$Inner`.
+- After upgrading, check Log4j's status output at startup. Unknown `rollingInterval` and `writeConcern`
+  values are now reported, and a malformed `connectionString` now means no appender is created.
+
 ### Changed
 
 - The Maven group and the Kotlin package moved from `io.github.andyruban` to `io.github.andyrub18`, and
@@ -21,11 +36,6 @@ they are listed under **Changed**.
 
 ### Fixed
 
-- An unknown `rollingInterval` or `writeConcern` fell back to `Day` or `W1` without a word. It's now
-  reported as a status error, as an unknown `timeZone` already was.
-- A collection first used while MongoDB was unreachable, at startup for example, never got its indexes
-  until the next period or a restart: the index build was tried once. It's now retried in the
-  background, with the wait doubling up to a minute, until it succeeds or the appender stops.
 - Java objects were stored as empty documents. Only public fields were read, and plain Java classes
   (including Lombok-generated ones) and records keep theirs private. Their public getters, public fields
   and record components are now stored.
@@ -53,6 +63,11 @@ they are listed under **Changed**.
   stored as empty documents. They're now stored as their `toString()`. `AtomicInteger`, `AtomicLong`,
   `AtomicBoolean`, `LongAdder` and `DoubleAdder` are stored as their current value, and `AtomicReference`
   as its value.
+- An unknown `rollingInterval` or `writeConcern` fell back to `Day` or `W1` without a word. It's now
+  reported as a status error, as an unknown `timeZone` already was.
+- A collection first used while MongoDB was unreachable, at startup for example, never got its indexes
+  until the next period or a restart: the index build was tried once. It's now retried in the
+  background, with the wait doubling up to a minute, until it succeeds or the appender stops.
 
 ## [0.2.0] - 2026-10-05
 
@@ -98,5 +113,6 @@ they are listed under **Changed**.
 
 First version.
 
-[Unreleased]: https://github.com/andyrub18/mongo-log4j2-appender/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/andyrub18/mongo-log4j2-appender/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/andyrub18/mongo-log4j2-appender/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/andyrub18/mongo-log4j2-appender/releases/tag/v0.2.0

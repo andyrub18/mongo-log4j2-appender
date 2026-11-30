@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "io.github.andyrub18"
-version = "0.2.0"
+version = "0.3.0"
 
 repositories {
     mavenCentral()
@@ -65,7 +65,7 @@ mavenPublishing {
 
     pom {
         name.set("Mongo Log4j2 Appender")
-        description.set("A performant MongoDB appender for Log4j2 (Kotlin coroutines)")
+        description.set("A Log4j 2 appender that writes log events to MongoDB as structured, queryable documents")
         inceptionYear.set("2025")
         url.set("https://github.com/andyrub18/mongo-log4j2-appender")
         licenses {
