@@ -52,3 +52,8 @@ class KotlinDeclined(val code: Int) : RuntimeException("card declined")
 value class Money(val cents: Long)
 
 class KotlinWithValue(val price: Money, val note: String?)
+
+// Private to this file: not public in bytecode, so its getters need setAccessible
+private class KotlinPrivate(val p: String)
+
+fun privateKotlinObject(): Any = KotlinPrivate("pp")

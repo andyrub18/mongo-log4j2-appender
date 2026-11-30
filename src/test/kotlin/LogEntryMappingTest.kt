@@ -458,6 +458,12 @@ class LogEntryMappingTest {
     }
 
     @Test
+    fun `a private Kotlin class is stored by its properties, like a package-private Java class`() {
+        // kotlin-reflect refused to read it, and stored {}
+        assertEquals(BsonDocument("p", BsonString("pp")), storedArgs(privateKotlinObject())[0])
+    }
+
+    @Test
     fun `a value class property is stored as the value class, not its underlying value`() {
         assertEquals(
             BsonDocument("price", BsonDocument("cents", BsonInt64(250))),

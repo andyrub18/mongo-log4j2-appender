@@ -19,7 +19,7 @@ db.app_logs_202610.find({ "properties.args.customer.name": "alice" })
 - Log4j 2 (`log4j-core`, provided by your application; built against 2.26.1)
 - MongoDB (tested against MongoDB 8)
 
-The MongoDB Kotlin driver, kotlinx-coroutines, kotlinx-datetime and kotlin-reflect come in as dependencies.
+The MongoDB Kotlin driver, kotlinx-coroutines, kotlinx-datetime and kotlin-metadata-jvm come in as dependencies.
 
 ## Installation
 

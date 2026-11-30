@@ -5,10 +5,19 @@ import java.lang.reflect.Member
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.reflect.KProperty1
-import kotlin.reflect.KVisibility
-import kotlin.reflect.full.memberProperties
-import kotlin.reflect.jvm.javaMethod
+import kotlin.metadata.KmClass
+import kotlin.metadata.KmClassifier
+import kotlin.metadata.KmProperty
+import kotlin.metadata.KmType
+import kotlin.metadata.MemberKind
+import kotlin.metadata.Visibility
+import kotlin.metadata.isConst
+import kotlin.metadata.isValue
+import kotlin.metadata.jvm.KotlinClassMetadata
+import kotlin.metadata.jvm.fieldSignature
+import kotlin.metadata.jvm.getterSignature
+import kotlin.metadata.kind
+import kotlin.metadata.visibility
 
 /** One property stored for a logged object: its name in the document, and how to read it. */
 internal class PropertyReader(val name: String, private val reader: (Any) -> Any?) {
@@ -20,38 +29,114 @@ private val readerCache = ConcurrentHashMap<Class<*>, List<PropertyReader>>()
 /**
  * The properties stored for an object of [type], worked out once per class.
  *
- * Kotlin classes are read through Kotlin reflection, which lists their public properties. For a Java
- * class that view shows only fields, and a POJO or record keeps its fields private, so Java classes are
- * read through their record components, or else their public getters and public fields.
+ * Kotlin classes: the public properties their Kotlin metadata declares (see [kotlinPropertyReaders]), so names
+ * and kinds are Kotlin's own. `isActive` stays `isActive`, a computed `val total get() = ...` is stored, and a
+ * function such as `fun isExpired()` is never called, though in bytecode it looks like a getter. Java classes:
+ * their record components, or else their public getters and public fields.
  *
- * Two kinds of Java class stay on the Kotlin view: exceptions, which it stores as their message and cause,
- * and classes of the JDK itself, whose getters can have side effects (`URL.getContent()` opens a
- * connection) and must not run on the logging thread. Of the JDK classes only map entries and exceptions
- * get this far; `toBsonValue` stores the others as their `toString()`.
+ * Exceptions are stored as their message and cause, plus a Kotlin exception's own properties; JDK map entries
+ * as their key and value. Other JDK classes never get here: their getters can have side effects
+ * (`URL.getContent()` opens a connection), so `toBsonValue` stores them as their `toString()`.
  */
 internal fun propertyReaders(type: Class<*>): List<PropertyReader> =
     readerCache.getOrPut(type) {
-        val kotlinView = type.isAnnotationPresent(Metadata::class.java) ||
-                Throwable::class.java.isAssignableFrom(type) ||
-                type.isJdkClass()
-        if (kotlinView) kotlinPropertyReaders(type) else javaPropertyReaders(type)
+        when {
+            type.isAnnotationPresent(Metadata::class.java) -> kotlinPropertyReaders(type) ?: javaPropertyReaders(type)
+            Throwable::class.java.isAssignableFrom(type) -> THROWABLE_READERS
+            type.isJdkClass() -> if (Map.Entry::class.java.isAssignableFrom(type)) MAP_ENTRY_READERS else emptyList()
+            else -> javaPropertyReaders(type)
+        }
     }
 
 /** Loaded by the boot or platform class loader: part of the JDK, not of the application or a library. */
 internal fun Class<*>.isJdkClass(): Boolean =
     classLoader == null || classLoader === ClassLoader.getPlatformClassLoader()
 
-private fun kotlinPropertyReaders(type: Class<*>): List<PropertyReader> =
-    type.kotlin.memberProperties
-        .asSequence()
-        .filter { p ->
-            p.visibility == KVisibility.PUBLIC &&
-                    p.getter.visibility == KVisibility.PUBLIC &&
-                    (p.getter.javaMethod?.let { m -> Modifier.isPublic(m.modifiers) } ?: true)
-        }
-        .filterIsInstance<KProperty1<Any, *>>()
-        .map { p -> PropertyReader(p.name) { target -> p.get(target) } }
-        .toList()
+// java.lang.Throwable's properties as Kotlin sees them (kotlin.Throwable); a Java exception gets these alone
+private val THROWABLE_READERS = listOf(
+    PropertyReader("cause") { (it as Throwable).cause },
+    PropertyReader("message") { (it as Throwable).message },
+)
+
+private val MAP_ENTRY_READERS = listOf(
+    PropertyReader("key") { (it as Map.Entry<*, *>).key },
+    PropertyReader("value") { (it as Map.Entry<*, *>).value },
+)
+
+/**
+ * The public properties Kotlin declares for [type], in the order kotlin-reflect lists them: the class's own,
+ * by name, then those of its Kotlin supertypes, by name. Null if [type]'s metadata doesn't describe a class
+ * (a lambda, a file of top-level functions) or can't be read; the caller then falls back to getters.
+ */
+private fun kotlinPropertyReaders(type: Class<*>): List<PropertyReader>? {
+    val own = type.kotlinClass()?.publicProperties() ?: return null
+    val names = own.mapTo(HashSet()) { it.name }
+    val inherited = type.supertypes()
+        .flatMap { it.kotlinClass()?.publicProperties().orEmpty() }
+        .filter { names.add(it.name) } // an override belongs to the subclass
+        .mapNotNullTo(ArrayList()) { type.readerFor(it) }
+    if (Throwable::class.java.isAssignableFrom(type)) THROWABLE_READERS.filterTo(inherited) { names.add(it.name) }
+    return own.sortedBy { it.name }.mapNotNull { type.readerFor(it) } + inherited.sortedBy { it.name }
+}
+
+/** This class's Kotlin metadata, if it has some and it describes a class or object. */
+private fun Class<*>.kotlinClass(): KmClass? {
+    val metadata = getAnnotation(Metadata::class.java) ?: return null
+    // Lenient: metadata written by a newer Kotlin compiler is still read, as far as it can be
+    val read = runCatching { KotlinClassMetadata.readLenient(metadata) }.getOrNull()
+    return (read as? KotlinClassMetadata.Class)?.kmClass
+}
+
+/** The properties kotlin-reflect's memberProperties listed: public, not extensions, not constants. */
+private fun KmClass.publicProperties(): List<KmProperty> = properties.filter { p ->
+    p.visibility == Visibility.PUBLIC && p.getter.visibility == Visibility.PUBLIC &&
+            p.receiverParameterType == null && !p.isConst && p.kind != MemberKind.FAKE_OVERRIDE
+}
+
+/** Every superclass and interface, nearest first. */
+private fun Class<*>.supertypes(): List<Class<*>> {
+    val found = LinkedHashSet<Class<*>>()
+    fun visit(c: Class<*>) {
+        for (s in listOfNotNull(c.superclass) + c.interfaces) if (found.add(s)) visit(s)
+    }
+    visit(this)
+    return found.toList()
+}
+
+/**
+ * Reads [property] on objects of this class: through the getter its metadata names (`isActive()`, or a
+ * mangled name such as `getPrice-abc123()` for a value class type), else through its field (`@JvmField`).
+ */
+private fun Class<*>.readerFor(property: KmProperty): PropertyReader? {
+    val getter = property.getterSignature?.let { runCatching { getMethod(it.name) }.getOrNull() }
+    val read: (Any) -> Any? = if (getter != null && getter.canBeCalled()) {
+        { target -> getter.invoke(target) }
+    } else {
+        val field = property.fieldSignature?.let { runCatching { getField(it.name) }.getOrNull() }
+        if (field == null || Modifier.isStatic(field.modifiers) || !field.canBeCalled()) return null
+        { target -> field.get(target) }
+    }
+
+    // The getter of a value class property returns the underlying value: box it, so the property is stored as
+    // the value class (Money -> { cents }), as kotlin-reflect returned it
+    val valueClass = valueClassOf(property.returnType) ?: return PropertyReader(property.name, read)
+    val box = valueClass.declaredMethods.firstOrNull { it.name == "box-impl" && it.parameterCount == 1 }
+        ?.takeIf { it.canBeCalled() } ?: return PropertyReader(property.name, read)
+    return PropertyReader(property.name) { target ->
+        read(target)?.let { if (valueClass.isInstance(it)) it else box.invoke(null, it) }
+    }
+}
+
+/** The class of a value class type (`@JvmInline value class Money`, `UInt`, `Duration`), or null for any other. */
+private fun Class<*>.valueClassOf(type: KmType): Class<*>? {
+    val name = (type.classifier as? KmClassifier.Class)?.name ?: return null
+    // Metadata spells a class package/path/Outer.Inner; the JVM spells it package.path.Outer$Inner
+    val pkg = name.substringBeforeLast('/', "").replace('/', '.')
+    val simple = name.substringAfterLast('/').replace('.', '$')
+    val binaryName = if (pkg.isEmpty()) simple else "$pkg.$simple"
+    val cls = runCatching { Class.forName(binaryName, false, classLoader) }.getOrNull() ?: return null
+    return cls.takeIf { it.kotlinClass()?.isValue == true }
+}
 
 /** Record components, or else public getters plus public fields; in name order, as Kotlin lists properties. */
 private fun javaPropertyReaders(type: Class<*>): List<PropertyReader> {
