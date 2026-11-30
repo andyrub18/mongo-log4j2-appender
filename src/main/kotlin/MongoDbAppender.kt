@@ -69,6 +69,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import org.apache.logging.log4j.core.util.Builder as Log4jBuilder
 
@@ -151,7 +152,10 @@ public class MongoDbAppender internal constructor(
             // start() failed: no worker will ever write this event
             dropped.incrementAndGet()
             if (notRunningReported.compareAndSet(false, true)) {
-                statusLogger.error("MongoDbAppender {} is not running because it failed to start; dropping log events", name)
+                statusLogger.error(
+                    "MongoDbAppender {} is not running because it failed to start; dropping log events",
+                    name
+                )
             }
             return
         }
@@ -177,12 +181,16 @@ public class MongoDbAppender internal constructor(
         try {
             if (this::channel.isInitialized) channel.close()
             worker?.let { job ->
-                val drained = runBlocking { withTimeoutOrNull(waitMs) { job.join() } } != null
+                val drained = runBlocking { withTimeoutOrNull(waitMs.milliseconds) { job.join() } } != null
                 if (!drained) {
-                    statusLogger.error("MongoDbAppender {} did not drain within {} ms; discarding pending events", name, waitMs)
+                    statusLogger.error(
+                        "MongoDbAppender {} did not drain within {} ms; discarding pending events",
+                        name,
+                        waitMs
+                    )
                     channel.cancel()
                     job.cancel()
-                    runBlocking { withTimeoutOrNull(1_000L) { job.join() } }
+                    runBlocking { withTimeoutOrNull(1_000L.milliseconds) { job.join() } }
                 }
             }
             val lost = dropped.get()
@@ -224,7 +232,12 @@ public class MongoDbAppender internal constructor(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                statusLogger.warn("MongoDbAppender {} could not create indexes on {} (continuing)", this@MongoDbAppender.name, name, t)
+                statusLogger.warn(
+                    "MongoDbAppender {} could not create indexes on {} (continuing)",
+                    this@MongoDbAppender.name,
+                    name,
+                    t
+                )
             }
         }
     }
@@ -246,10 +259,11 @@ public class MongoDbAppender internal constructor(
                     val now = System.nanoTime()
                     val waitMs = ((nextFlushDeadline - now) / 1_000_000L).coerceAtLeast(0L)
 
-                    // select (unlike withTimeoutOrNull around receive) never loses an entry that arrives as the timeout fires
+                    // select, unlike withTimeoutOrNull around receive, never loses an entry that arrives as the
+                    // timeout fires
                     val result = select<ChannelResult<LogEntry>?> {
                         channel.onReceiveCatching { it }
-                        onTimeout(waitMs) { null }
+                        onTimeout(waitMs.milliseconds) { null }
                     }
 
                     if (result != null) {
@@ -353,7 +367,11 @@ public class MongoDbAppender internal constructor(
                     )
                 }
                 e.writeConcernError?.let {
-                    statusLogger.warn("MongoDbAppender {}: events stored but write concern not satisfied: {}", name, it.message)
+                    statusLogger.warn(
+                        "MongoDbAppender {}: events stored but write concern not satisfied: {}",
+                        name,
+                        it.message
+                    )
                 }
                 return
             } catch (t: Throwable) {
@@ -361,14 +379,15 @@ public class MongoDbAppender internal constructor(
                 val transient = t.isTransient()
                 if (!transient || attempt >= 5) {
                     dropped.addAndGet(batch.size.toLong())
-                    val reason = if (transient) "failed after $attempt attempts" else "failed with a non-retryable error"
+                    val reason =
+                        if (transient) "failed after $attempt attempts" else "failed with a non-retryable error"
                     statusLogger.error("MongoDbAppender {} insert {}; dropping {} events", name, reason, batch.size, t)
                     return
                 }
                 val jitter = (delayMs * 0.2 * Random.nextDouble()).toLong()
                 val sleep = (delayMs + jitter).coerceAtMost(5_000L)
                 statusLogger.warn("MongoDbAppender {} insert retry #{} in {} ms: {}", name, attempt, sleep, t.message)
-                delay(sleep)
+                delay(sleep.milliseconds)
                 delayMs = (delayMs * 2).coerceAtMost(5_000L)
             }
         }
@@ -382,7 +401,8 @@ public class MongoDbAppender internal constructor(
      */
     private fun LogEvent.isDriverChatter(): Boolean {
         val logger = loggerName ?: return false
-        return (logger.startsWith(DRIVER_LOGGER_PREFIX) || logger == DRIVER_LOGGER) && !level.isMoreSpecificThan(Level.WARN)
+        val fromDriver = logger.startsWith(DRIVER_LOGGER_PREFIX) || logger == DRIVER_LOGGER
+        return fromDriver && !level.isMoreSpecificThan(Level.WARN)
     }
 
     private fun BulkWriteError.isDuplicateId() =
@@ -401,6 +421,7 @@ public class MongoDbAppender internal constructor(
         is MongoException -> hasErrorLabel("RetryableWriteError") ||
                 hasErrorLabel("RetryableError") ||
                 hasErrorLabel("SystemOverloadedError")
+
         else -> false
     }
 
@@ -529,13 +550,19 @@ public class MongoDbAppender internal constructor(
                 return null
             }
             // Like timeZone below, a typo is reported and falls back to the default instead of losing the appender
-            val interval = RollingInterval.entries.firstOrNull { it.name.equals(rollingInterval.trim(), ignoreCase = true) }
-                ?: RollingInterval.Day.also {
-                    statusLogger.error("MongoDbAppender {}: unknown rollingInterval '{}', using Day", name, rollingInterval)
-                }
+            val interval =
+                RollingInterval.entries.firstOrNull { it.name.equals(rollingInterval.trim(), ignoreCase = true) }
+                    ?: RollingInterval.Day.also {
+                        statusLogger.error(
+                            "MongoDbAppender {}: unknown rollingInterval '{}', using Day",
+                            name,
+                            rollingInterval
+                        )
+                    }
             if (interval == RollingInterval.Minute) {
                 statusLogger.warn(
-                    "MongoDbAppender {}: rollingInterval Minute creates 1,440 collections a day, each with its own indexes",
+                    "MongoDbAppender {}: rollingInterval Minute creates 1,440 collections a day, " +
+                        "each with its own indexes",
                     name
                 )
             }

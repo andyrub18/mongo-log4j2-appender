@@ -15,7 +15,7 @@ on, and how releases are made. For what the library does and how to configure it
 ## Commands
 
 | Command | What it does |
-|---|---|
+| --- | --- |
 | `./gradlew test` | Run all tests |
 | `./gradlew test --tests 'io.github.andyrub18.LogEntryMappingTest'` | Run one test class |
 | `./gradlew build` | Compile, test and package |
@@ -27,7 +27,7 @@ the `skipped` attribute in `build/test-results/test/*.xml`.
 ## Layout
 
 | File | What's in it |
-|---|---|
+| --- | --- |
 | `src/main/kotlin/MongoDbAppender.kt` | The Log4j plugin: its `Builder` (the XML attributes), lifecycle, background worker and retry policy |
 | `src/main/kotlin/mongo/LogEntry.kt` | Turns a `LogEvent` into the stored document, including which message type goes where under `properties` |
 | `src/main/kotlin/helpers/MongoDbDocumentHelpers.kt` | Converts logged values to BSON (`toBsonValue`) and applies `excludeFields` (`BsonMapping`) |
@@ -86,6 +86,9 @@ Kotlin coding conventions recommend.
 ## Making changes
 
 - Keep each commit to one change, with a message that says what changed and why.
+- Follow the Kotlin official code style (`kotlin.code.style=official`, which IntelliJ's formatter applies):
+  lines of at most 120 characters, and `Duration` arguments for coroutine timeouts and delays
+  (`delay(500.milliseconds)`), not bare milliseconds. Leave no compiler or IDE warnings behind.
 - When user-visible behavior changes, update the README and add a line to `CHANGELOG.md` under
   **Unreleased**.
 - Before opening a pull request, run `./gradlew build` with Docker available, so the container tests

@@ -63,7 +63,8 @@ private fun javaPropertyReaders(type: Class<*>): List<PropertyReader> {
         }
     } else {
         for (method in type.methods) {
-            if (Modifier.isStatic(method.modifiers) || method.isBridge || method.declaringClass == Any::class.java) continue
+            if (Modifier.isStatic(method.modifiers) || method.isBridge) continue
+            if (method.declaringClass == Any::class.java) continue // getClass()
             val name = method.getterPropertyName() ?: continue
             if (name !in readers && method.canBeCalled()) readers[name] = PropertyReader(name) { method.invoke(it) }
         }
