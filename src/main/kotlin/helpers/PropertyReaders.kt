@@ -26,7 +26,8 @@ private val readerCache = ConcurrentHashMap<Class<*>, List<PropertyReader>>()
  *
  * Two kinds of Java class stay on the Kotlin view: exceptions, which it stores as their message and cause,
  * and classes of the JDK itself, whose getters can have side effects (`URL.getContent()` opens a
- * connection) and must not run on the logging thread.
+ * connection) and must not run on the logging thread. Of the JDK classes only map entries and exceptions
+ * get this far; `toBsonValue` stores the others as their `toString()`.
  */
 internal fun propertyReaders(type: Class<*>): List<PropertyReader> =
     readerCache.getOrPut(type) {
@@ -36,7 +37,8 @@ internal fun propertyReaders(type: Class<*>): List<PropertyReader> =
         if (kotlinView) kotlinPropertyReaders(type) else javaPropertyReaders(type)
     }
 
-private fun Class<*>.isJdkClass(): Boolean =
+/** Loaded by the boot or platform class loader: part of the JDK, not of the application or a library. */
+internal fun Class<*>.isJdkClass(): Boolean =
     classLoader == null || classLoader === ClassLoader.getPlatformClassLoader()
 
 private fun kotlinPropertyReaders(type: Class<*>): List<PropertyReader> =

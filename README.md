@@ -154,7 +154,8 @@ For example, `log.info("order placed {}", order)` with a `requestId` in the Thre
 ```
 
 `log.error("payment failed for order {}", 42, e)` adds an `exception` field, and the exception is
-not repeated in `args`:
+not repeated in `args`. `log.error(e)` stores `e` under `exception` too, with its stack trace, even
+though Log4j's own layouts print none for that call:
 
 ```json
 "renderedMessage": "payment failed for order 42",
@@ -174,7 +175,8 @@ only when one was logged, and `source` only with `includeLocation="true"`.
 | Message | `properties` |
 |---|---|
 | `log.info("text {} {}", a, b)` | `args: [a, b]` |
-| `ObjectMessage(obj)` | `object: obj` |
+| `log.info(obj)`, `ObjectMessage(obj)` | `object: obj` |
+| `log.error(e)` | `{}`; `e` goes under `exception` |
 | `MapMessage` / `StringMapMessage` | the map's entries |
 | `StructuredDataMessage` | the map's entries, plus `sd: { id, message, type }` |
 | A message that renders as a JSON object | the parsed JSON |
@@ -193,7 +195,10 @@ only when one was logged, and `source` only with `includeLocation="true"`.
 | `UUID`, `ObjectId`, `ByteArray` | binary UUID, ObjectId, binary |
 | Maps, collections, arrays | sub-documents and arrays |
 | BSON values | as-is |
-| `Optional` | its value, or `null` when empty |
+| `Optional`, `AtomicReference` | its value, or `null` when empty |
+| `AtomicInteger`, `AtomicLong`, `AtomicBoolean`, `LongAdder`, `DoubleAdder` | its current value, as a number or boolean |
+| Exceptions passed as arguments | `{ message, cause }` |
+| Other JDK classes (`URL`, `Locale`, `ZoneId`, `InetSocketAddress`, `Thread`, ...) | their `toString()`; their getters are never called |
 | Kotlin classes | a sub-document of their public properties |
 | Java classes | a sub-document of their public getters (`getName()` → `name`, `isPaid()` → `paid`) and public fields; for a record, its components |
 

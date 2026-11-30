@@ -1,8 +1,11 @@
 package io.github.andyrub18
 
+import io.github.andyrub18.mongo.LogEntry
 import org.apache.logging.log4j.Level
+import org.apache.logging.log4j.Logger
 import org.apache.logging.log4j.core.LogEvent
 import org.apache.logging.log4j.core.LoggerContext
+import org.apache.logging.log4j.core.appender.AbstractAppender
 import org.apache.logging.log4j.core.config.Configuration
 import org.apache.logging.log4j.core.config.ConfigurationSource
 import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilderFactory
@@ -18,6 +21,33 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 internal const val APPENDER_NAME = "mongo"
+
+/**
+ * The entries [block] produces when it logs through a real Log4j logger. Unlike a hand-built LogEvent, this
+ * takes the path an application's calls take: in garbage-free mode (the default outside web apps) the
+ * message arrives inside a pooled, reused event, so each entry is made on the logging thread, as
+ * MongoDbAppender does.
+ */
+internal fun entriesLoggedThrough(block: (Logger) -> Unit): List<LogEntry> {
+    val entries = CopyOnWriteArrayList<LogEntry>()
+    val ctx = LoggerContext("logged-${UUID.randomUUID()}").also { it.start() }
+    try {
+        val capture = object : AbstractAppender("capture", null, null, true, emptyArray()) {
+            override fun append(event: LogEvent) {
+                entries += LogEntry.fromLogEvent(event)
+            }
+        }
+        capture.start()
+        ctx.configuration.addAppender(capture)
+        ctx.configuration.rootLogger.addAppender(capture, Level.ALL, null)
+        ctx.configuration.rootLogger.level = Level.ALL
+        ctx.updateLoggers()
+        block(ctx.getLogger("logged"))
+    } finally {
+        ctx.stop()
+    }
+    return entries
+}
 
 /** Runs [block] and returns what Log4j's status logger received meanwhile, at WARN and above. */
 internal fun captureStatus(block: () -> Unit): List<StatusData> {

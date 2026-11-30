@@ -9,6 +9,12 @@ import org.bson.types.ObjectId
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.util.*
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.DoubleAdder
+import java.util.concurrent.atomic.LongAdder
 import kotlin.collections.iterator
 import kotlin.time.Instant
 
@@ -180,22 +186,40 @@ internal fun Any?.toBsonValue(mapping: BsonMapping = BsonMapping.DEFAULT, depth:
         // An Optional is stored as its value, or null when empty
         is Optional<*> -> orElse(null).toBsonValue(mapping, depth)
 
+        // Atomic holders and adders: their current value, so counters stay numbers
+        is AtomicInteger -> BsonInt32(get())
+        is AtomicLong -> BsonInt64(get())
+        is AtomicBoolean -> BsonBoolean(get())
+        is LongAdder -> BsonInt64(sum())
+        is DoubleAdder -> BsonDouble(sum())
+        is AtomicReference<*> -> nested(depth) { get().toBsonValue(mapping, depth + 1) }
+
         is Comparable<*> -> BsonString(this.toString()) // Fallback for other comparable types
 
-        // Kotlin and Java objects: property by property (see propertyReaders) unless turned off
-        else -> if (!mapping.serializeObjects) BsonString(toString()) else nested(depth) {
-            BsonDocument().also { doc ->
-                for (p in propertyReaders(javaClass)) {
-                    // Checked before the getter runs, so an excluded property is never even read
-                    if (mapping.isExcluded(p.name)) continue
-                    val v = try {
-                        p.read(this)
-                    } catch (_: Throwable) {
-                        continue
-                    }
+        else -> when {
+            !mapping.serializeObjects -> BsonString(toString())
 
-                    if (v != null)
-                        doc.append(p.name.sanitizeElementName(), v.toBsonValue(mapping, depth + 1))
+            // Any other JDK class (URL, Locale, InetSocketAddress, Thread, ...): its text. Its getters are never
+            // called, since they can have side effects (URL.getContent() opens a connection). Exceptions and
+            // map entries keep their documents, { message, cause } and { key, value }.
+            javaClass.isJdkClass() && this !is Throwable && this !is Map.Entry<*, *> ->
+                BsonString(runCatching { toString() }.getOrDefault("<unprintable>"))
+
+            // Kotlin and Java objects: property by property (see propertyReaders)
+            else -> nested(depth) {
+                BsonDocument().also { doc ->
+                    for (p in propertyReaders(javaClass)) {
+                        // Checked before the getter runs, so an excluded property is never even read
+                        if (mapping.isExcluded(p.name)) continue
+                        val v = try {
+                            p.read(this)
+                        } catch (_: Throwable) {
+                            continue
+                        }
+
+                        if (v != null)
+                            doc.append(p.name.sanitizeElementName(), v.toBsonValue(mapping, depth + 1))
+                    }
                 }
             }
         }
