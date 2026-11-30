@@ -1,4 +1,4 @@
-﻿package io.github.andyruban.helpers
+package io.github.andyruban.helpers
 
 import com.mongodb.client.model.CreateCollectionOptions
 import com.mongodb.client.model.IndexModel

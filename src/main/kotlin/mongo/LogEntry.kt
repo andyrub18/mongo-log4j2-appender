@@ -1,4 +1,4 @@
-﻿package io.github.andyruban.mongo
+package io.github.andyruban.mongo
 
 import io.github.andyruban.helpers.BsonMapping
 import io.github.andyruban.helpers.sanitizeElementName

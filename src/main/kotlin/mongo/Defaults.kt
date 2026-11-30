@@ -1,4 +1,4 @@
-﻿package io.github.andyruban.mongo
+package io.github.andyruban.mongo
 
 internal const val DEFAULT_COLLECTION_NAME = "logs"
 internal const val BATCH_SIZE = 500

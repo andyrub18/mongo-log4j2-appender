@@ -1,4 +1,4 @@
-﻿package io.github.andyruban.mongo
+package io.github.andyruban.mongo
 
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone

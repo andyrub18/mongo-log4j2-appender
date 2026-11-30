@@ -1,4 +1,4 @@
-﻿package io.github.andyruban
+package io.github.andyruban
 
 import com.mongodb.ConnectionString
 import com.mongodb.ErrorCategory

@@ -1,4 +1,4 @@
-﻿package io.github.andyruban.helpers
+package io.github.andyruban.helpers
 
 import io.github.andyruban.mongo.SERIALIZE_OBJECTS
 import kotlinx.datetime.*
