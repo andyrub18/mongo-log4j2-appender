@@ -43,3 +43,7 @@ bin/
 
 ### Gradle logs ###
 gradle-debug.log
+
+### Claude Code: personal settings and notes stay local ###
+.claude/settings.local.json
+CLAUDE.local.md
