@@ -33,6 +33,15 @@ they are listed under **Changed**.
   appender's own writes were stored, and each write produced more of them: one application event became
   about 200 documents in 3 seconds, and the stream never stopped. The appender now ignores events from
   `org.mongodb.driver` below `WARN`.
+- `log.info(obj)` stored the object under `properties.args`, not `properties.object` as documented, because
+  Log4j's garbage-free mode hands it over as a one-argument message. It's now stored under `object`.
+- `log.error(e)` stored only the exception's message, as `args: [{ message }]`, and no `exception` field,
+  because Log4j passes `e` as the message's object rather than as the event's exception. `e` is now stored
+  under `exception`, with its type and stack trace.
+- JDK objects without a dedicated mapping, such as `URL`, `Locale`, `ZoneId` or `InetSocketAddress`, were
+  stored as empty documents. They're now stored as their `toString()`. `AtomicInteger`, `AtomicLong`,
+  `AtomicBoolean`, `LongAdder` and `DoubleAdder` are stored as their current value, and `AtomicReference`
+  as its value.
 
 ## [0.2.0] - 2026-10-05
 

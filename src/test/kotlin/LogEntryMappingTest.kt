@@ -15,6 +15,7 @@ import org.bson.BsonArray
 import org.bson.BsonBoolean
 import org.bson.BsonDateTime
 import org.bson.BsonDocument
+import org.bson.BsonDouble
 import org.bson.BsonInt32
 import org.bson.BsonInt64
 import org.bson.BsonNull
@@ -23,8 +24,19 @@ import org.bson.BsonValue
 import org.apache.logging.log4j.core.LogEvent
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Proxy
+import java.net.InetSocketAddress
+import java.net.URI
 import java.time.Instant
+import java.time.Period
+import java.time.ZoneId
+import java.util.Locale
 import java.util.Optional
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.DoubleAdder
+import java.util.concurrent.atomic.LongAdder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -280,5 +292,80 @@ class LogEntryMappingTest {
             BsonArray(listOf(BsonDocument("qty", BsonInt32(2)).append("sku", BsonString("A1")), BsonNull.VALUE)),
             storedArgs(Optional.of(JavaLine("A1", 2)), Optional.empty<String>())
         )
+    }
+
+    // Calls made through a real logger, where garbage-free Log4j hands over a pooled event instead of the message
+
+    @Test
+    fun `log_info(obj) stores the object under object`() {
+        val text: Any = "just text"
+
+        val (byObject, byString) = entriesLoggedThrough { log ->
+            log.info(Account("alice", "s3cret"))
+            log.info(text) // a String passed as an object
+        }
+
+        assertEquals(BsonDocument("object", BsonDocument("owner", BsonString("alice")).append("password", BsonString("s3cret"))), byObject.properties)
+        assertEquals(BsonDocument("object", BsonString("just text")), byString.properties)
+    }
+
+    @Test
+    fun `log_error(e) stores e as the exception, not as a property`() {
+        val boom = IllegalStateException("boom")
+
+        val (byObject, byObjectMessage) = entriesLoggedThrough { log ->
+            log.error(boom as Any) // what log.error(e) resolves to, in Kotlin and in Java
+            log.error(ObjectMessage(boom))
+        }
+
+        for (entry in listOf(byObject, byObjectMessage)) {
+            assertEquals(BsonDocument(), entry.properties)
+            val exception = assertNotNull(entry.exception)
+            assertEquals(BsonString("java.lang.IllegalStateException"), exception["exceptionType"])
+            assertTrue(exception.getString("stackTrace").value.contains("\tat "), "no stack trace stored")
+        }
+    }
+
+    @Test
+    fun `a message with placeholders still stores its arguments under args`() {
+        val (entry) = entriesLoggedThrough { log -> log.info("order {}", JavaLine("A1", 2)) }
+
+        assertEquals(BsonDocument("qty", BsonInt32(2)).append("sku", BsonString("A1")), entry.properties.getArray("args").single())
+    }
+
+    // JDK classes: their getters may have side effects, so they're never called
+
+    @Test
+    fun `JDK objects without a dedicated mapping are stored as their toString`() {
+        val url = URI("https://example.com/orders/42").toURL()
+        val address = InetSocketAddress.createUnresolved("db.example.com", 27017)
+
+        assertEquals(
+            BsonArray(listOf("https://example.com/orders/42", "fr_CA", "America/Port-au-Prince", address.toString(), "P3D").map(::BsonString)),
+            storedArgs(url, Locale.CANADA_FRENCH, ZoneId.of("America/Port-au-Prince"), address, Period.ofDays(3))
+        )
+    }
+
+    @Test
+    fun `atomic values and adders are stored as their current value`() {
+        val adder = LongAdder().apply { add(3) }
+        val doubleAdder = DoubleAdder().apply { add(1.5) }
+
+        assertEquals(
+            BsonArray(listOf(BsonInt32(5), BsonInt64(7), BsonBoolean.TRUE, BsonInt64(3), BsonDouble(1.5), BsonString("x"))),
+            storedArgs(AtomicInteger(5), AtomicLong(7), AtomicBoolean(true), adder, doubleAdder, AtomicReference("x"))
+        )
+    }
+
+    @Test
+    fun `map entries and exceptions passed as arguments keep their documents`() {
+        val entry = mapOf("k" to "v").entries.single()
+        val cause = IllegalArgumentException("bad input")
+
+        // Not last, so Log4j doesn't take cause for the event's exception
+        val args = storedArgs(entry, cause, "last")
+
+        assertEquals(BsonDocument("key", BsonString("k")).append("value", BsonString("v")), args[0])
+        assertEquals(BsonString("bad input"), args[1].asDocument()["message"])
     }
 }

@@ -6,6 +6,7 @@ import io.github.andyrub18.helpers.toBsonValue
 import io.github.andyrub18.helpers.withoutExcludedFields
 import org.apache.logging.log4j.core.LogEvent
 import org.apache.logging.log4j.message.MapMessage
+import org.apache.logging.log4j.message.Message
 import org.apache.logging.log4j.message.MultiformatMessage
 import org.apache.logging.log4j.message.ObjectMessage
 import org.apache.logging.log4j.message.StructuredDataMessage
@@ -54,6 +55,32 @@ internal data class LogEntry(
                 BsonString("<mapping-error:${t::class.simpleName ?: "Throwable"}>")
             }
 
+        // Stands for "not an object message" in loggedObject, since the logged object itself may be null
+        private val NO_OBJECT = Any()
+
+        /**
+         * The object of log.info(obj), or [NO_OBJECT]. Log4j wraps it in an ObjectMessage or, in garbage-free
+         * mode (the default outside web apps), in a reusable message that it copies into a pooled event. That
+         * arrives here as a message with one parameter and no format; a String logged as an object is its
+         * own format.
+         */
+        // Message.getFormat is deprecated in recent Log4j 2 releases, but once a message has been copied into a
+        // pooled event nothing else tells log.info(obj) from log.info("{}", obj)
+        @Suppress("DEPRECATION")
+        private fun Message.loggedObject(): Any? {
+            if (this is ObjectMessage) return parameter
+            if (this is MultiformatMessage) return NO_OBJECT
+            val params = parameters ?: return NO_OBJECT
+            if (params.size != 1) return NO_OBJECT
+            val format = format
+            return if (format == null || format === params[0]) params[0] else NO_OBJECT
+        }
+
+        // Matched by class and message, not only identity: a rewrite policy may hand over a separate copy in
+        // each place (a redacting one copies the exception to mask its message)
+        private fun Throwable.isSameExceptionAs(other: Throwable): Boolean =
+            this === other || (javaClass == other.javaClass && message == other.message)
+
         /**
          * @param includeLocation read the caller's location (class, method, file, line). For synchronous
          *   loggers Log4j computes it on demand by walking the stack, on the logging thread, for every event;
@@ -89,9 +116,17 @@ internal data class LogEntry(
                     }
                 }
 
+                // The object of log.info(obj) or log.error(e), or NO_OBJECT for any other kind of message
+                val loggedObject = safeOr(default = { NO_OBJECT }) { event.message.loggedObject() }
+                // log.error(e) hands e over as the message's object, not as the event's exception (Log4j does that
+                // only for log.error("text", e)), so Log4j's own layouts print no stack trace for it. Stored here as
+                // the exception all the same.
+                val exception: Throwable? = event.thrown ?: (loggedObject as? Throwable)
+
                 val props = safeOr(default = { BsonDocument() }) {
-                    when (val msg = event.message) {
-                        is StructuredDataMessage -> {
+                    val msg = event.message
+                    when {
+                        msg is StructuredDataMessage -> {
                             val doc = BsonDocument()
                             for ((k, v) in msg.data) {
                                 if (mapping.isExcluded(k)) continue
@@ -108,7 +143,7 @@ internal data class LogEntry(
                             doc
                         }
 
-                        is MapMessage<*, *> -> {
+                        msg is MapMessage<*, *> -> {
                             val doc = BsonDocument()
                             for ((k, v) in msg.data) {
                                 if (mapping.isExcluded(k)) continue
@@ -117,11 +152,13 @@ internal data class LogEntry(
                             doc
                         }
 
-                        is ObjectMessage -> {
-                            BsonDocument().append("object", msg.parameter.toBsonValueSafe(mapping))
+                        loggedObject !== NO_OBJECT -> {
+                            // An exception is stored once, under exception
+                            if (loggedObject is Throwable && exception != null && loggedObject.isSameExceptionAs(exception)) BsonDocument()
+                            else BsonDocument().append("object", loggedObject.toBsonValueSafe(mapping))
                         }
 
-                        is MultiformatMessage -> {
+                        msg is MultiformatMessage -> {
                             val json = safeOr(default = { null }) { msg.getFormattedMessage(arrayOf("JSON")) }
                             if (json.isNullOrBlank()) BsonDocument()
                             else if (json[0] != '{' && json[0] != '[') BsonDocument()
@@ -133,14 +170,10 @@ internal data class LogEntry(
                         else -> {
                             // A trailing exception (log.error("x {}", id, e)) stays in the parameters even though
                             // Log4j treats it as the event's exception; it is stored once, under exception.
-                            // Matched by class and message, not identity: a rewrite policy may hand over a separate
-                            // copy in each place (a redacting one copies the exception to mask its message).
                             val thrown = msg.throwable
                             val params = msg.parameters?.let { p ->
                                 val last = p.lastOrNull()
-                                val sameException = thrown != null && (last === thrown ||
-                                        (last is Throwable && last.javaClass == thrown.javaClass && last.message == thrown.message))
-                                if (sameException) p.copyOf(p.size - 1) else p
+                                if (thrown != null && last is Throwable && last.isSameExceptionAs(thrown)) p.copyOf(p.size - 1) else p
                             }
                             if (params != null && params.isNotEmpty()) {
                                 val arr = BsonArray()
@@ -154,7 +187,7 @@ internal data class LogEntry(
                 }
 
                 val exDoc = safeOr(default = { null }) {
-                    event.thrown?.let { t ->
+                    exception?.let { t ->
                         BsonDocument()
                             .append("exceptionType", t::class.qualifiedName.toBsonValueSafe())
                             .append("message", (t.message ?: "").toBsonValueSafe())
