@@ -115,17 +115,14 @@ A `<Filter>` element can be nested inside the appender, as with any Log4j append
 ### The MongoDB driver's own logs
 
 The MongoDB driver logs its activity under `org.mongodb.driver`, and at `DEBUG` it logs every command
-it sends. If your application routes SLF4J into Log4j (Spring Boot with Log4j does) and those events
-reach this appender, each write produces more events to write. Keep the driver at `WARN` or above:
+it sends, this appender's inserts included. If your application routes SLF4J into Log4j (Spring Boot
+with Log4j does) and those events were stored, each write would produce more events to write, without
+end.
 
-```xml
-<Loggers>
-  <Logger name="org.mongodb.driver" level="warn"/>
-  <Root level="debug">
-    <AppenderRef ref="MongoDb"/>
-  </Root>
-</Loggers>
-```
+So this appender ignores events from `org.mongodb.driver` and its sub-loggers below `WARN`. The
+driver's warnings and errors are stored like any other event; they may come from your application's own
+use of MongoDB. Ignored events don't count toward `droppedEventCount`, and your other appenders still
+receive them as configured.
 
 ## Stored documents
 

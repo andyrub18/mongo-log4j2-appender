@@ -51,6 +51,7 @@ import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
+import org.apache.logging.log4j.Level
 import org.apache.logging.log4j.core.Appender
 import org.apache.logging.log4j.core.Core
 import org.apache.logging.log4j.core.Filter
@@ -144,6 +145,8 @@ public class MongoDbAppender internal constructor(
 
     override fun append(event: LogEvent?) {
         if (event == null) return
+        // Ignored, not dropped: see isDriverChatter
+        if (event.isDriverChatter()) return
         if (!this::channel.isInitialized) {
             // start() failed: no worker will ever write this event
             dropped.incrementAndGet()
@@ -367,6 +370,17 @@ public class MongoDbAppender internal constructor(
         }
     }
 
+    /**
+     * An event from the MongoDB driver's own loggers below WARN. At DEBUG the driver logs every command it
+     * sends, including this appender's inserts: if SLF4J is routed into Log4j and such events reached
+     * MongoDB, each write would produce more events to write. Warnings and errors are rare, can't feed a
+     * loop, and may be the application's own driver reporting a real problem, so they are stored.
+     */
+    private fun LogEvent.isDriverChatter(): Boolean {
+        val logger = loggerName ?: return false
+        return (logger.startsWith(DRIVER_LOGGER_PREFIX) || logger == DRIVER_LOGGER) && !level.isMoreSpecificThan(Level.WARN)
+    }
+
     private fun BulkWriteError.isDuplicateId() =
         ErrorCategory.fromErrorCode(code) == ErrorCategory.DUPLICATE_KEY && message.contains("_id_")
 
@@ -556,6 +570,10 @@ public class MongoDbAppender internal constructor(
         // Answers every DNS query with no records. Parsing a mongodb+srv:// string otherwise looks up its TXT
         // record, which would put network I/O, and its failures, into reading the configuration.
         private val OFFLINE_DNS = DnsClient { _, _ -> emptyList() }
+
+        // The MongoDB driver's loggers: org.mongodb.driver.cluster, .connection, .protocol.command, ...
+        private const val DRIVER_LOGGER = "org.mongodb.driver"
+        private const val DRIVER_LOGGER_PREFIX = "$DRIVER_LOGGER."
 
         @PluginBuilderFactory
         @JvmStatic

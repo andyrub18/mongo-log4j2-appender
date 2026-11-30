@@ -29,6 +29,10 @@ they are listed under **Changed**.
   the clock when a batch was written, so events logged just after midnight could go to the previous
   day's collection, and events still queued at midnight (after an outage, for example) to the next.
   Each event now goes to the collection of the period it was logged in.
+- With the root logger at `DEBUG` and SLF4J routed into Log4j, the MongoDB driver's logs about this
+  appender's own writes were stored, and each write produced more of them: one application event became
+  about 200 documents in 3 seconds, and the stream never stopped. The appender now ignores events from
+  `org.mongodb.driver` below `WARN`.
 
 ## [0.2.0] - 2026-10-05
 
