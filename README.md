@@ -112,6 +112,21 @@ as usual. A `<Property>` element nested *inside* the appender is ignored.
 
 A `<Filter>` element can be nested inside the appender, as with any Log4j appender.
 
+### The MongoDB driver's own logs
+
+The MongoDB driver logs its activity under `org.mongodb.driver`, and at `DEBUG` it logs every command
+it sends. If your application routes SLF4J into Log4j (Spring Boot with Log4j does) and those events
+reach this appender, each write produces more events to write. Keep the driver at `WARN` or above:
+
+```xml
+<Loggers>
+  <Logger name="org.mongodb.driver" level="warn"/>
+  <Root level="debug">
+    <AppenderRef ref="MongoDb"/>
+  </Root>
+</Loggers>
+```
+
 ## Stored documents
 
 For example, `log.info("order placed {}", order)` with a `requestId` in the ThreadContext and
@@ -262,32 +277,16 @@ stack on every log call to find the caller's method and line; in measurement thi
 `loggerName`. The same cost applies to `%C`, `%M`, `%L`, `%F` and `%l` in a `PatternLayout` of any of
 your other appenders, whereas `%c` (the logger name) is free.
 
-## Building
+## Changes and upgrading
 
-```sh
-./gradlew test                # needs Docker for the MongoDB container tests (skipped without it)
-./gradlew publishToMavenLocal
-```
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each version, including what to adjust when you
+upgrade from 0.1.x.
 
-Publishing to Maven Central needs these entries in `~/.gradle/gradle.properties`:
-`mavenCentralUsername`, `mavenCentralPassword` (a Central Portal token), `signingInMemoryKey` and
-`signingInMemoryKeyPassword` (an ASCII-armored GPG key). Then run `./gradlew publishToMavenCentral`
-and release the deployment in the Central Portal.
+## Contributing
 
-## Upgrading from 0.1.x
-
-- `writeConcern` defaults to `W1`.
-- Defaults now apply to every attribute you leave out. In 0.1.x a missing `collection` stopped the
-  appender from starting, and a missing `batchSize` wrote one event per insert.
-- Collections are named in UTC unless you set `timeZone` (0.1.x used `America/Port-au-Prince`).
-- `source` is no longer stored unless you set `includeLocation="true"`.
-- `StructuredDataMessage` metadata moved from `sd.id`, `sd.message`, `sd.type` to `sd: { id, message, type }`.
-- `java.time` and `java.util.Date` values are stored as BSON dates instead of strings.
-- A trailing exception is no longer repeated in `properties.args`.
-- `MongoDbAppender.create(...)` is replaced by `MongoDbAppender.newBuilder()`. The public API is now
-  just the appender, its builder and `droppedEventCount`; the constructor, `LogEntry`,
-  `RollingInterval`, the default constants and the helper functions are internal.
+Building, testing and the rules the code relies on are in [CONTRIBUTING.md](CONTRIBUTING.md). Bugs and
+ideas go in [GitHub issues](https://github.com/andyrub18/mongo-log4j2-appender/issues).
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+Licensed under the [Apache License, Version 2.0](LICENSE).

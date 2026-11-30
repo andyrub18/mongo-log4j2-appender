@@ -1,0 +1,61 @@
+# Changelog
+
+Notable changes to this library, newest first. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/). Before 1.0, a minor version may include breaking changes;
+they are listed under **Changed**.
+
+## [Unreleased]
+
+### Changed
+
+- The Maven group and the Kotlin package moved from `io.github.andyruban` to `io.github.andyrub18`, and
+  the source moved to [GitHub](https://github.com/andyrub18/mongo-log4j2-appender). Log4j configuration
+  files need no change. Code that calls `MongoDbAppender.newBuilder()` needs the new import.
+
+## [0.2.0] - 2026-10-05
+
+### Added
+
+- Attributes `timeZone`, `serializeObjects`, `excludeFields`, `includeLocation`, `indexedFields` and
+  `shutdownTimeoutMs`. See the configuration table in the [README](README.md#configuration).
+- Each collection gets an index on `utcTimestamp`, plus one per `indexedFields` entry.
+- `MongoDbAppender.droppedEventCount`: the number of events lost so far.
+
+### Changed
+
+- `writeConcern` defaults to `W1`.
+- Defaults now apply to every attribute you leave out. In 0.1.x a missing `collection` stopped the
+  appender from starting, and a missing `batchSize` wrote one event per insert.
+- Collections are named in UTC unless you set `timeZone` (0.1.x used `America/Port-au-Prince`).
+- `source` is no longer stored unless you set `includeLocation="true"`.
+- `StructuredDataMessage` metadata moved from `sd.id`, `sd.message`, `sd.type` to
+  `sd: { id, message, type }`.
+- `java.time` and `java.util.Date` values are stored as BSON dates instead of strings.
+- A trailing exception is no longer repeated in `properties.args`.
+- Only transient failures (network errors, an unreachable server, replica-set elections) are retried.
+  Errors that would fail every time drop the batch immediately.
+- Problems are reported through Log4j's status logger instead of `System.err`.
+- `MongoDbAppender.create(...)` is replaced by `MongoDbAppender.newBuilder()`. The public API is now
+  just the appender, its builder and `droppedEventCount`; the constructor, `LogEntry`,
+  `RollingInterval`, the default constants and the helper functions are internal.
+
+### Fixed
+
+- Events still queued when the logger context stops, or when the configuration reloads, are written
+  before the connection closes.
+- Retrying a batch no longer stores its events twice.
+- Events lost to queue overflow are counted correctly.
+
+## [0.1.1] - 2025-10-21
+
+### Fixed
+
+- Timestamps are stored as BSON dates instead of kotlinx-datetime objects.
+
+## [0.1.0] - 2025-10-15
+
+First version.
+
+[Unreleased]: https://github.com/andyrub18/mongo-log4j2-appender/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/andyrub18/mongo-log4j2-appender/releases/tag/v0.2.0
