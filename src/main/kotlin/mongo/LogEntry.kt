@@ -189,7 +189,7 @@ internal data class LogEntry(
                 val exDoc = safeOr(default = { null }) {
                     exception?.let { t ->
                         BsonDocument()
-                            .append("exceptionType", t::class.qualifiedName.toBsonValueSafe())
+                            .append("exceptionType", t.javaClass.name.toBsonValueSafe())
                             .append("message", (t.message ?: "").toBsonValueSafe())
                             .append("stackTrace", t.stackTraceToString().toBsonValueSafe())
                     }
@@ -226,7 +226,7 @@ internal data class LogEntry(
                     renderedMessage = safeOr(default = { "<format-error>" }) { event.message.formattedMessage },
                     properties = BsonDocument().append(
                         "mappingError",
-                        BsonString(t::class.qualifiedName ?: "Throwable")
+                        BsonString(t.javaClass.name)
                     ),
                     exception = null
                 )

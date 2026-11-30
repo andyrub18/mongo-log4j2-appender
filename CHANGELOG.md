@@ -12,9 +12,17 @@ they are listed under **Changed**.
 - The Maven group and the Kotlin package moved from `io.github.andyruban` to `io.github.andyrub18`, and
   the source moved to [GitHub](https://github.com/andyrub18/mongo-log4j2-appender). Log4j configuration
   files need no change. Code that calls `MongoDbAppender.newBuilder()` needs the new import.
+- `exceptionType` is the JVM class name, as the stack trace prints it: `Outer$Inner` for a nested
+  exception class (was `Outer.Inner`). For an anonymous exception class it's now set (was `null`).
+- `rollingInterval` is read in any letter case, so `month` means `Month` (it used to mean `Day`).
+- `rollingInterval="Minute"` is reported as a status warning: it creates 1,440 collections a day.
+- Each new collection is created with a single command. The appender used to list every collection
+  name in the database first, which grows slower as collections pile up.
 
 ### Fixed
 
+- An unknown `rollingInterval` or `writeConcern` fell back to `Day` or `W1` without a word. It's now
+  reported as a status error, as an unknown `timeZone` already was.
 - Java objects were stored as empty documents. Only public fields were read, and plain Java classes
   (including Lombok-generated ones) and records keep theirs private. Their public getters, public fields
   and record components are now stored.

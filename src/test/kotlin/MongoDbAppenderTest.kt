@@ -18,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 // Nothing listens on port 1. Server selection gives up quickly, so stopping the appender stays fast.
 private const val UNREACHABLE_MONGO = "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200&connectTimeoutMS=200"
@@ -106,6 +107,44 @@ class MongoDbAppenderTest {
         } finally {
             ctx.stop()
         }
+    }
+
+    /** A builder with the required attributes; build() never connects. */
+    private fun configured(): MongoDbAppender.Builder =
+        MongoDbAppender.newBuilder().setName("cfg").setConnectionString(UNREACHABLE_MONGO).setDatabase("test")
+
+    @Test
+    fun `an unknown rollingInterval falls back to Day and is reported`() {
+        val status = captureStatus {
+            assertEquals(RollingInterval.Day, assertNotNull(configured().setRollingInterval("Fortnight").build()).rollingInterval)
+        }
+
+        val report = status.single { "rollingInterval" in it.text }
+        assertEquals(Level.ERROR, report.level)
+        assertEquals("MongoDbAppender cfg: unknown rollingInterval 'Fortnight', using Day", report.text)
+    }
+
+    @Test
+    fun `rollingInterval is read in any letter case`() {
+        assertEquals(RollingInterval.Month, assertNotNull(configured().setRollingInterval("month").build()).rollingInterval)
+    }
+
+    @Test
+    fun `an unknown writeConcern falls back to W1 and is reported`() {
+        val status = captureStatus { assertNotNull(configured().setWriteConcern("W5").build()) }
+
+        val report = status.single { "writeConcern" in it.text }
+        assertEquals(Level.ERROR, report.level)
+        assertEquals("MongoDbAppender cfg: unknown writeConcern 'W5', using W1", report.text)
+    }
+
+    @Test
+    fun `minute rolling is reported as a warning`() {
+        val status = captureStatus { assertNotNull(configured().setRollingInterval("Minute").build()) }
+
+        val report = status.single { "Minute" in it.text }
+        assertEquals(Level.WARN, report.level)
+        assertTrue("1,440 collections a day" in report.text, report.text)
     }
 
     @Test
