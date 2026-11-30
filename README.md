@@ -240,6 +240,11 @@ background: indexing a large existing collection never stops events from being w
 collection it is instant. Each extra index makes inserts a little slower, so only index fields you
 filter on.
 
+If MongoDB can't be reached when a collection is first used, the appender keeps trying to build its
+indexes in the background until it succeeds or stops. The wait between attempts doubles, up to a
+minute. It reports the first failure at `WARN`. An error that another attempt can't fix, such as
+missing permissions or an invalid `indexedFields` entry, is reported once and not retried.
+
 ### Example queries
 
 ```js

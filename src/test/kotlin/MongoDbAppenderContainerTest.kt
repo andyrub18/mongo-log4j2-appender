@@ -312,6 +312,56 @@ class MongoDbAppenderContainerTest {
     }
 
     @Test
+    fun `indexes are built once MongoDB is reachable, even if it wasn't when the collection was first used`() {
+        // A server of its own: freezing the shared one would stall the other tests
+        MongoDBContainer("mongo:8").use { server ->
+            server.start()
+            val collection = uniqueCollection("late")
+            val name = RollingInterval.getCollectionName(collection, RollingInterval.Year)
+            // While the server is frozen, every attempt gives up after half a second
+            val url = "mongodb://${server.host}:${server.getMappedPort(27017)}/?directConnection=true" +
+                    "&serverSelectionTimeoutMS=500&connectTimeoutMS=500&heartbeatFrequencyMS=500"
+            val docker = server.dockerClient
+
+            docker.pauseContainerCmd(server.containerId).exec()
+            var paused = true
+            val ctx = startLoggerContext(
+                mongoConfiguration(
+                    mapOf(
+                        "connectionString" to url, "database" to DATABASE, "collection" to collection,
+                        "rollingInterval" to "Year", "batchSize" to 10_000, "flushIntervalMs" to 600_000,
+                    )
+                )
+            )
+            try {
+                // Long enough for the first index build to fail against the frozen server
+                Thread.sleep(2_000)
+                docker.unpauseContainerCmd(server.containerId).exec()
+                paused = false
+
+                val deadline = System.nanoTime() + 20_000_000_000L
+                var keys: Set<Document>
+                do {
+                    keys = runBlocking {
+                        MongoClient.create(url).use { client ->
+                            runCatching {
+                                client.getDatabase(DATABASE).getCollection<Document>(name).listIndexes().toList()
+                                    .map { it.get("key", Document::class.java) }.toSet()
+                            }.getOrDefault(emptySet())
+                        }
+                    }
+                    if (Document("utcTimestamp", -1) in keys) break
+                    Thread.sleep(250)
+                } while (System.nanoTime() < deadline)
+                assertTrue(Document("utcTimestamp", -1) in keys, "no utcTimestamp index on $name; indexes: $keys")
+            } finally {
+                if (paused) docker.unpauseContainerCmd(server.containerId).exec()
+                ctx.stop()
+            }
+        }
+    }
+
+    @Test
     fun `collections get a utcTimestamp index plus one per indexedFields entry`() {
         val collection = uniqueCollection("indexed")
         val name = RollingInterval.getCollectionName(collection, RollingInterval.Year)

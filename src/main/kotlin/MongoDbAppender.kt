@@ -226,18 +226,45 @@ public class MongoDbAppender internal constructor(
         }
         // Not awaited: indexing an existing large collection (e.g. the current month's, on first upgrade) can take
         // minutes, and the worker must keep draining the queue meanwhile. On a new collection it is instant.
-        scope.launch {
+        scope.launch { buildIndexes(name) }
+    }
+
+    /**
+     * Builds [collection]'s indexes, retrying transient failures until they succeed or the appender stops.
+     * A collection first used while MongoDB is unreachable would otherwise go without indexes until the next
+     * period, or the next restart. The wait between attempts doubles from 1 s up to 1 min, so a long outage
+     * costs one attempt a minute; inserts are retried separately, by [flushBatchResilient].
+     */
+    private suspend fun buildIndexes(collection: String) {
+        var attempts = 0
+        var waitMs = INDEX_RETRY_FIRST_WAIT_MS
+        while (true) {
+            attempts++
             try {
-                database.ensureLogIndexes(name, indexedFields)
+                database.ensureLogIndexes(collection, indexedFields)
+                if (attempts > 1) {
+                    statusLogger.info(
+                        "MongoDbAppender {} created indexes on {} after {} attempts", name, collection, attempts
+                    )
+                }
+                return
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                statusLogger.warn(
-                    "MongoDbAppender {} could not create indexes on {} (continuing)",
-                    this@MongoDbAppender.name,
-                    name,
-                    t
-                )
+                if (!t.isTransient()) {
+                    // Missing permissions, an invalid indexedFields entry, ...: another attempt would fail the same way
+                    statusLogger.warn("MongoDbAppender {} could not create indexes on {}", name, collection, t)
+                    return
+                }
+                // Reported once: an outage would otherwise repeat it every minute
+                if (attempts == 1) {
+                    statusLogger.warn(
+                        "MongoDbAppender {} could not create indexes on {} yet; retrying in the background",
+                        name, collection, t
+                    )
+                }
+                delay(waitMs.milliseconds)
+                waitMs = (waitMs * 2).coerceAtMost(INDEX_RETRY_MAX_WAIT_MS)
             }
         }
     }
@@ -613,6 +640,10 @@ public class MongoDbAppender internal constructor(
             "UNACKNOWLEDGED", "W0" -> WriteConcern.UNACKNOWLEDGED
             else -> null
         }
+
+        // The wait between attempts to build a collection's indexes while MongoDB is unreachable: doubles up to the max
+        private const val INDEX_RETRY_FIRST_WAIT_MS = 1_000L
+        private const val INDEX_RETRY_MAX_WAIT_MS = 60_000L
 
         // The MongoDB driver's loggers: org.mongodb.driver.cluster, .connection, .protocol.command, ...
         private const val DRIVER_LOGGER = "org.mongodb.driver"
