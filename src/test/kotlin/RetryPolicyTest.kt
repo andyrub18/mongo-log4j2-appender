@@ -30,7 +30,9 @@ class RetryPolicyTest {
 
         @Suppress("UNCHECKED_CAST")
         val collection = MongoCollection(
-            Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ReactiveMongoCollection::class.java)) { _, method, _ ->
+            Proxy.newProxyInstance(
+                javaClass.classLoader, arrayOf(ReactiveMongoCollection::class.java)
+            ) { _, method, _ ->
                 if (method.name != "insertMany") throw UnsupportedOperationException(method.name)
                 inserts.incrementAndGet()
                 Publisher<Any> { subscriber ->
@@ -48,7 +50,8 @@ class RetryPolicyTest {
 
     // Never started: flushBatchResilient only needs the drop counter
     private val appender = assertNotNull(
-        MongoDbAppender.newBuilder().setName("retry").setConnectionString("mongodb://unused").setDatabase("test").build()
+        MongoDbAppender.newBuilder()
+            .setName("retry").setConnectionString("mongodb://unused").setDatabase("test").build()
     )
 
     private fun commandError(code: Int, codeName: String, message: String) = MongoCommandException(

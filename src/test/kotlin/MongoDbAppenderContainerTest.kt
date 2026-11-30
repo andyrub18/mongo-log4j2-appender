@@ -167,7 +167,9 @@ class MongoDbAppenderContainerTest {
         val after = RollingInterval.getCollectionName(collection, RollingInterval.Hour, tokyo)
 
         // before/after: tolerate the test running across an hour boundary
-        val created = withDatabase { db -> db.listCollectionNames().toList().filter { it.startsWith("${collection}_") } }
+        val created = withDatabase { db ->
+            db.listCollectionNames().toList().filter { it.startsWith("${collection}_") }
+        }
         assertTrue(created.isNotEmpty() && created.all { it in setOf(before, after) }, "got $created, expected $before")
         assertEquals(1, countLogs(collection))
     }
@@ -176,7 +178,9 @@ class MongoDbAppenderContainerTest {
     fun `each event goes to the collection of the period it was logged in`() {
         val collection = uniqueCollection("period")
         val ctx = startLoggerContext(
-            mongoConfiguration(attributes(collection) + mapOf("rollingInterval" to "Day", "timeZone" to "America/Port-au-Prince"))
+            mongoConfiguration(
+                attributes(collection) + mapOf("rollingInterval" to "Day", "timeZone" to "America/Port-au-Prince")
+            )
         )
         val appender = assertNotNull(ctx.mongoAppender())
 
@@ -243,7 +247,8 @@ class MongoDbAppenderContainerTest {
                         .toList()
         }
         // The single {} argument of "order placed {}"
-        fun Document.loggedOrder() = get("properties", Document::class.java).getList("args", Document::class.java).single()
+        fun Document.loggedOrder() =
+            get("properties", Document::class.java).getList("args", Document::class.java).single()
 
         assertEquals(1, found.size)
         assertEquals(listOf(42), placedOnOct2.map { it.loggedOrder().getInteger("id") })
@@ -271,11 +276,17 @@ class MongoDbAppenderContainerTest {
         val paidByAlice = withDatabase { db ->
             val name = db.listCollectionNames().toList().first { it.startsWith("${collection}_") }
             db.getCollection<Document>(name)
-                .find(Filters.and(Filters.eq("properties.args.customer.name", "alice"), Filters.eq("properties.args.paid", true)))
+                .find(
+                    Filters.and(
+                        Filters.eq("properties.args.customer.name", "alice"),
+                        Filters.eq("properties.args.paid", true)
+                    )
+                )
                 .toList()
         }
 
-        val order = paidByAlice.single().get("properties", Document::class.java).getList("args", Document::class.java).single()
+        val order = paidByAlice.single().get("properties", Document::class.java)
+            .getList("args", Document::class.java).single()
         assertEquals(42L, order.getLong("id"))
         assertEquals(setOf("name"), order.get("customer", Document::class.java).keys)
     }
@@ -323,7 +334,8 @@ class MongoDbAppenderContainerTest {
             var keys: Set<Document>
             do {
                 keys = withDatabase { db ->
-                    db.getCollection<Document>(name).listIndexes().toList().map { it.get("key", Document::class.java) }.toSet()
+                    db.getCollection<Document>(name).listIndexes().toList()
+                        .map { it.get("key", Document::class.java) }.toSet()
                 }
                 if (keys == expected) break
                 Thread.sleep(100)

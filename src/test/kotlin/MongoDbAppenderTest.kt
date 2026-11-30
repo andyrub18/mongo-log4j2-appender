@@ -36,7 +36,8 @@ class MongoDbAppenderTest {
             mongoConfiguration(mapOf("connectionString" to UNREACHABLE_MONGO, "database" to "test"))
         )
         try {
-            val appender = assertNotNull(ctx.mongoAppender(), "appender should be created from required attributes only")
+            val appender =
+                assertNotNull(ctx.mongoAppender(), "appender should be created from required attributes only")
             assertEquals(DEFAULT_COLLECTION_NAME, appender.baseCollectionName)
             assertEquals(RollingInterval.valueOf(ROLLING_INTERVAL), appender.rollingInterval)
             assertEquals(BATCH_SIZE, appender.batchSize)
@@ -116,7 +117,8 @@ class MongoDbAppenderTest {
     @Test
     fun `an unknown rollingInterval falls back to Day and is reported`() {
         val status = captureStatus {
-            assertEquals(RollingInterval.Day, assertNotNull(configured().setRollingInterval("Fortnight").build()).rollingInterval)
+            val appender = assertNotNull(configured().setRollingInterval("Fortnight").build())
+            assertEquals(RollingInterval.Day, appender.rollingInterval)
         }
 
         val report = status.single { "rollingInterval" in it.text }
@@ -126,7 +128,8 @@ class MongoDbAppenderTest {
 
     @Test
     fun `rollingInterval is read in any letter case`() {
-        assertEquals(RollingInterval.Month, assertNotNull(configured().setRollingInterval("month").build()).rollingInterval)
+        val appender = assertNotNull(configured().setRollingInterval("month").build())
+        assertEquals(RollingInterval.Month, appender.rollingInterval)
     }
 
     @Test
@@ -163,7 +166,8 @@ class MongoDbAppenderTest {
         val malformed = "mongodb://alice:s3cret@db.example.com:notaport/"
 
         val status = captureStatus {
-            val ctx = startLoggerContext(mongoConfiguration(mapOf("connectionString" to malformed, "database" to "test")))
+            val ctx =
+                startLoggerContext(mongoConfiguration(mapOf("connectionString" to malformed, "database" to "test")))
             try {
                 assertNull(ctx.mongoAppender())
             } finally {
