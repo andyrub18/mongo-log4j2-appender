@@ -268,6 +268,11 @@ db.app_logs_202610.find({ "contextMap.requestId": "7f3c2a" })
   are dropped individually and the rest of the batch is kept.
 - **On shutdown**, the appender writes what is still queued, waiting up to `shutdownTimeoutMs`, then
   closes its MongoDB connection. Configuration reloads do the same for the old appender.
+- **A malformed `connectionString`** means no appender is created, as with a missing required
+  attribute. Log4j reports it at startup, and the message leaves out the connection string, since it
+  may hold a password.
+- **If the appender fails to start** for any other reason, it reports why, then counts every event it
+  receives as dropped. It reports that once, not once per event.
 
 The appender reports problems through Log4j's status logger. Lost events are reported at `ERROR`,
 which Log4j shows by default. Retries and other recovered problems are reported at `WARN`; use

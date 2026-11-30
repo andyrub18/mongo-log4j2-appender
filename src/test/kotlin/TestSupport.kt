@@ -10,10 +10,38 @@ import org.apache.logging.log4j.core.config.xml.XmlConfiguration
 import org.apache.logging.log4j.core.impl.Log4jLogEvent
 import org.apache.logging.log4j.message.Message
 import org.apache.logging.log4j.message.SimpleMessage
+import org.apache.logging.log4j.status.StatusData
+import org.apache.logging.log4j.status.StatusListener
+import org.apache.logging.log4j.status.StatusLogger
 import java.io.ByteArrayInputStream
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 
 internal const val APPENDER_NAME = "mongo"
+
+/** Runs [block] and returns what Log4j's status logger received meanwhile, at WARN and above. */
+internal fun captureStatus(block: () -> Unit): List<StatusData> {
+    val captured = CopyOnWriteArrayList<StatusData>()
+    val listener = object : StatusListener {
+        override fun log(data: StatusData) {
+            captured += data
+        }
+
+        override fun getStatusLevel(): Level = Level.WARN
+        override fun close() {}
+    }
+    StatusLogger.getLogger().registerListener(listener)
+    try {
+        block()
+    } finally {
+        StatusLogger.getLogger().removeListener(listener)
+    }
+    return captured
+}
+
+/** The status message as Log4j formats it, with its exception's text if it has one. */
+internal val StatusData.text: String
+    get() = message.formattedMessage + (throwable?.let { " | $it" } ?: "")
 
 /**
  * Builds a configuration the same way Log4j does from XML: the appender is created by Log4j's plugin
