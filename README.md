@@ -27,12 +27,11 @@ Gradle:
 
 ```kotlin
 repositories {
-    mavenLocal()     // until the library is published to Maven Central
     mavenCentral()
 }
 
 dependencies {
-    implementation("io.github.andyrub18:mongo-log4j2-appender:0.2.0")
+    implementation("io.github.andyrub18:mongo-log4j2-appender:0.3.0")
 }
 ```
 
@@ -42,7 +41,7 @@ Maven:
 <dependency>
   <groupId>io.github.andyrub18</groupId>
   <artifactId>mongo-log4j2-appender</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
 </dependency>
 ```
 
