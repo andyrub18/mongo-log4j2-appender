@@ -6,17 +6,10 @@ import kotlinx.datetime.TimeZone
 import org.bson.*
 import org.bson.types.Decimal128
 import org.bson.types.ObjectId
-import java.lang.reflect.Modifier
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.util.*
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.collections.iterator
-import kotlin.reflect.KClass
-import kotlin.reflect.KProperty1
-import kotlin.reflect.KVisibility
-import kotlin.reflect.full.memberProperties
-import kotlin.reflect.jvm.javaMethod
 import kotlin.time.Instant
 
 /** Nesting levels converted before falling back to toString(); bounds cycles and very large object graphs. */
@@ -72,7 +65,6 @@ private inline fun Any.nested(depth: Int, convert: () -> BsonValue): BsonValue =
     if (depth >= MAX_NESTING_DEPTH) BsonString(runCatching { toString() }.getOrDefault("<unprintable>"))
     else convert()
 
-private val propertyCache = ConcurrentHashMap<KClass<*>, List<KProperty1<Any, *>>>()
 private val LONG_MAX_BI: BigInteger = BigInteger.valueOf(Long.MAX_VALUE)
 
 internal fun String?.sanitizeElementName(): String {
@@ -185,28 +177,19 @@ internal fun Any?.toBsonValue(mapping: BsonMapping = BsonMapping.DEFAULT, depth:
         is ObjectId -> BsonObjectId(this)
         is Enum<*> -> BsonString(this.name)
 
+        // An Optional is stored as its value, or null when empty
+        is Optional<*> -> orElse(null).toBsonValue(mapping, depth)
+
         is Comparable<*> -> BsonString(this.toString()) // Fallback for other comparable types
 
-        // Kotlin data classes and general POJOs: field by field unless turned off
+        // Kotlin and Java objects: property by property (see propertyReaders) unless turned off
         else -> if (!mapping.serializeObjects) BsonString(toString()) else nested(depth) {
             BsonDocument().also { doc ->
-                val props = propertyCache.getOrPut(this::class) {
-                    this::class.memberProperties
-                        .asSequence()
-                        .filter { p ->
-                            p.visibility == KVisibility.PUBLIC &&
-                                    p.getter.visibility == KVisibility.PUBLIC &&
-                                    (p.getter.javaMethod?.let { m -> Modifier.isPublic(m.modifiers) } ?: true)
-                        }
-                        .filterIsInstance<KProperty1<Any, *>>()
-                        .toList()
-                }
-
-                for (p in props) {
+                for (p in propertyReaders(javaClass)) {
                     // Checked before the getter runs, so an excluded property is never even read
                     if (mapping.isExcluded(p.name)) continue
                     val v = try {
-                        p.get(this)
+                        p.read(this)
                     } catch (_: Throwable) {
                         continue
                     }

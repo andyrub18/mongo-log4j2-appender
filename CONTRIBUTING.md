@@ -31,6 +31,7 @@ the `skipped` attribute in `build/test-results/test/*.xml`.
 | `src/main/kotlin/MongoDbAppender.kt` | The Log4j plugin: its `Builder` (the XML attributes), lifecycle, background worker and retry policy |
 | `src/main/kotlin/mongo/LogEntry.kt` | Turns a `LogEvent` into the stored document, including which message type goes where under `properties` |
 | `src/main/kotlin/helpers/MongoDbDocumentHelpers.kt` | Converts logged values to BSON (`toBsonValue`) and applies `excludeFields` (`BsonMapping`) |
+| `src/main/kotlin/helpers/PropertyReaders.kt` | Which properties of a Kotlin or Java object get stored, and how they're read |
 | `src/main/kotlin/helpers/MongoDbHelpers.kt` | Collection and index setup |
 | `src/main/kotlin/mongo/RollingInterval.kt` | Collection names (`app_logs_202610`, ...) |
 | `src/main/kotlin/mongo/Defaults.kt` | Default value of every attribute |

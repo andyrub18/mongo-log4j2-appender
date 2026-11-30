@@ -13,6 +13,14 @@ they are listed under **Changed**.
   the source moved to [GitHub](https://github.com/andyrub18/mongo-log4j2-appender). Log4j configuration
   files need no change. Code that calls `MongoDbAppender.newBuilder()` needs the new import.
 
+### Fixed
+
+- Java objects were stored as empty documents. Only public fields were read, and plain Java classes
+  (including Lombok-generated ones) and records keep theirs private. Their public getters, public fields
+  and record components are now stored.
+- `Optional` values were stored as empty documents. They are now stored as their value, or `null` when
+  empty.
+
 ## [0.2.0] - 2026-10-05
 
 ### Added

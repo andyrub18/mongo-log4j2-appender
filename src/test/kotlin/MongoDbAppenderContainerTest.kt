@@ -207,6 +207,29 @@ class MongoDbAppenderContainerTest {
     }
 
     @Test
+    fun `logged Java beans are stored by their getters and can be queried`() {
+        val collection = uniqueCollection("javabean")
+        val ctx = startLoggerContext(mongoConfiguration(attributes(collection) + ("excludeFields" to "password")))
+        val logger = ctx.getLogger("orders")
+
+        val placedAt = Instant.parse("2026-10-02T10:00:00Z")
+        logger.info("order placed {}", JavaOrder(42, JavaCustomer("alice", "s3cret"), listOf("A1"), placedAt, true))
+        logger.info("order placed {}", JavaOrder(43, JavaCustomer("bob", "hunter2"), listOf("C3"), placedAt, false))
+        ctx.stop()
+
+        val paidByAlice = withDatabase { db ->
+            val name = db.listCollectionNames().toList().first { it.startsWith("${collection}_") }
+            db.getCollection<Document>(name)
+                .find(Filters.and(Filters.eq("properties.args.customer.name", "alice"), Filters.eq("properties.args.paid", true)))
+                .toList()
+        }
+
+        val order = paidByAlice.single().get("properties", Document::class.java).getList("args", Document::class.java).single()
+        assertEquals(42L, order.getLong("id"))
+        assertEquals(setOf("name"), order.get("customer", Document::class.java).keys)
+    }
+
+    @Test
     fun `the class is in loggerName, and source is stored only with includeLocation`() {
         fun logOneEvent(collection: String, extra: Map<String, Any>): Document {
             val ctx = startLoggerContext(mongoConfiguration(attributes(collection) + extra))
