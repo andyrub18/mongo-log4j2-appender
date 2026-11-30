@@ -16,11 +16,15 @@ import org.bson.BsonBoolean
 import org.bson.BsonDateTime
 import org.bson.BsonDocument
 import org.bson.BsonInt32
+import org.bson.BsonInt64
+import org.bson.BsonNull
 import org.bson.BsonString
 import org.bson.BsonValue
 import org.apache.logging.log4j.core.LogEvent
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Proxy
+import java.time.Instant
+import java.util.Optional
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -220,5 +224,61 @@ class LogEntryMappingTest {
         assertEquals(MAX_NESTING_DEPTH, levels)
         // The node past the limit is stored as its toString() instead of being walked
         assertTrue(value.isString)
+    }
+
+    // Java classes keep their state in private fields behind getters, records behind accessors
+
+    /** The stored arguments of log.info("...", *params). */
+    private fun storedArgs(vararg params: Any?, mapping: BsonMapping = BsonMapping.DEFAULT): BsonArray =
+        LogEntry.fromLogEvent(logEvent(ParameterizedMessage("logged {}", *params)), mapping)
+            .properties.getArray("args")
+
+    @Test
+    fun `a Java bean is stored by its getters`() {
+        val placedAt = Instant.parse("2026-10-02T14:30:00Z")
+        val order = JavaOrder(42, JavaCustomer("alice", "s3cret"), listOf("A1", "B2"), placedAt, true)
+
+        val stored = storedArgs(order)[0].asDocument()
+
+        // getNote() returns null and getStatus() throws: both are left out
+        assertEquals(setOf("customer", "id", "items", "paid", "placedAt"), stored.keys)
+        assertEquals(BsonInt64(42), stored["id"])
+        assertEquals(BsonString("alice"), stored.getDocument("customer")["name"])
+        assertEquals(BsonArray(listOf(BsonString("A1"), BsonString("B2"))), stored["items"])
+        assertEquals(BsonDateTime(placedAt.toEpochMilli()), stored["placedAt"])
+        assertEquals(BsonBoolean.TRUE, stored["paid"])
+    }
+
+    @Test
+    fun `the getter of an excluded Java property is never called`() {
+        JavaCustomer.PASSWORD_READS.set(0)
+
+        val stored = storedArgs(JavaCustomer("alice", "s3cret"), mapping = BsonMapping(excludeFields = listOf("password")))
+
+        assertEquals(BsonDocument("name", BsonString("alice")), stored[0])
+        assertEquals(0, JavaCustomer.PASSWORD_READS.get())
+    }
+
+    @Test
+    fun `a Java record is stored by its components`() {
+        assertEquals(BsonDocument("qty", BsonInt32(2)).append("sku", BsonString("A1")), storedArgs(JavaLine("A1", 2))[0])
+    }
+
+    @Test
+    fun `public fields of a Java class are stored`() {
+        assertEquals(BsonDocument("x", BsonInt32(1)).append("y", BsonInt32(2)), storedArgs(JavaPoint(1, 2))[0])
+    }
+
+    @Test
+    fun `a package-private Java class is stored by its getters`() {
+        assertEquals(BsonDocument("code", BsonString("X7")), storedArgs(HiddenBean("X7"))[0])
+    }
+
+    @Test
+    fun `an Optional is stored as its value`() {
+        assertEquals(
+            BsonArray(listOf(BsonDocument("qty", BsonInt32(2)).append("sku", BsonString("A1")), BsonNull.VALUE)),
+            storedArgs(Optional.of(JavaLine("A1", 2)), Optional.empty<String>())
+        )
     }
 }

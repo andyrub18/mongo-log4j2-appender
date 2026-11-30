@@ -105,7 +105,7 @@ as usual. A `<Property>` element nested *inside* the appender is ignored.
 | `maxQueueSize` | `8192` | Events held in memory while waiting to be written. When full, the oldest event is dropped. Minimum 256. |
 | `writeConcern` | `W1` | `W1` (or `ACKNOWLEDGED`), `W2`, `W3`, `MAJORITY`, `W0` (or `UNACKNOWLEDGED`), case-insensitive. With `W0` the server reports no errors, so documents it rejects are lost silently. |
 | `shutdownTimeoutMs` | `10000` | How long shutdown waits for queued events to be written before discarding them. `0` means don't wait. |
-| `serializeObjects` | `true` | Store logged objects as nested documents of their public properties. `false` stores their `toString()`. |
+| `serializeObjects` | `true` | Store logged objects as nested documents of their properties (see [How values are stored](#how-values-are-stored)). `false` stores their `toString()`. |
 | `excludeFields` | *(none)* | Comma-separated field names left out of stored documents at any depth. Case-insensitive; `*` matches any characters, so `*token` also drops `apiToken`. |
 | `includeLocation` | `false` | Store the caller's class, method, file and line under `source`. Costly, see [Performance](#performance). |
 | `indexedFields` | *(none)* | Comma-separated fields to index, each paired with `utcTimestamp`. Nested paths work, e.g. `properties.args.customer.name`. |
@@ -196,7 +196,15 @@ only when one was logged, and `source` only with `includeLocation="true"`.
 | `UUID`, `ObjectId`, `ByteArray` | binary UUID, ObjectId, binary |
 | Maps, collections, arrays | sub-documents and arrays |
 | BSON values | as-is |
-| Any other object | a sub-document of its public properties (or `toString()` with `serializeObjects="false"`) |
+| `Optional` | its value, or `null` when empty |
+| Kotlin classes | a sub-document of their public properties |
+| Java classes | a sub-document of their public getters (`getName()` → `name`, `isPaid()` → `paid`) and public fields; for a record, its components |
+
+With `serializeObjects="false"`, Kotlin and Java objects are stored as their `toString()` instead.
+Properties that are `null`, or whose getter throws, are left out.
+
+Getters run on the logging thread when the event is logged. A getter that does real work, such as
+loading a lazy JPA association, does that work then. Leave such properties out with `excludeFields`.
 
 Nesting stops at 8 levels; deeper values are stored as their `toString()`. This also cuts off
 cyclic object graphs. Dots and `$` in field names are replaced with `-` and `_`.
