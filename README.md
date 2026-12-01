@@ -34,7 +34,7 @@ repositories {
 }
 
 dependencies {
-    implementation("io.github.andyrub18:mongo-log4j2-appender:0.3.0")
+    implementation("io.github.andyrub18:mongo-log4j2-appender:0.4.0")
 }
 ```
 
@@ -44,7 +44,7 @@ Maven:
 <dependency>
   <groupId>io.github.andyrub18</groupId>
   <artifactId>mongo-log4j2-appender</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0</version>
 </dependency>
 ```
 
@@ -396,8 +396,8 @@ your other appenders, whereas `%c` (the logger name) is free.
 
 ## Changes and upgrading
 
-[CHANGELOG.md](CHANGELOG.md) lists what changed in each version, including what to adjust when you
-upgrade from 0.1.x.
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each version and, for each, what to check when you
+upgrade.
 
 ## Contributing
 
