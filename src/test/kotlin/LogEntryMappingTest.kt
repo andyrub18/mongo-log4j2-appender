@@ -402,4 +402,72 @@ class LogEntryMappingTest {
         assertEquals(BsonDocument("key", BsonString("k")).append("value", BsonString("v")), args[0])
         assertEquals(BsonString("bad input"), args[1].asDocument()["message"])
     }
+
+    // Kotlin classes: property names, kinds and order as Kotlin declares them, not as the bytecode suggests
+
+    @Test
+    fun `Kotlin properties keep their declared names, and only public properties are stored`() {
+        val stored = storedArgs(KotlinNaming(true, 3, "u", "n", "is"))[0].asDocument()
+
+        // isActive/isName have getters isActive()/isName(); xCoord and URL have getXCoord()/getURL().
+        // Left out: internal and private properties, an uninitialised lateinit, companion members.
+        assertEquals(
+            listOf("URL", "computed", "counter", "isActive", "isName", "issue", "jvmField", "lazyValue", "xCoord"),
+            stored.keys.toList()
+        )
+        assertEquals(BsonBoolean.TRUE, stored["isActive"])
+        assertEquals(BsonString("c-3"), stored["computed"])
+    }
+
+    @Test
+    fun `functions of a Kotlin class are never called, even when named like getters`() {
+        KotlinNaming.functionCalls = 0
+
+        storedArgs(KotlinNaming(true, 3, "u", "n", "is"))
+
+        assertEquals(0, KotlinNaming.functionCalls)
+    }
+
+    @Test
+    fun `a Kotlin class's own properties come first, then inherited ones`() {
+        val stored = storedArgs(KotlinChild())[0].asDocument()
+
+        assertEquals(listOf("overridable", "own", "inherited"), stored.keys.toList())
+        assertEquals(BsonString("child"), stored["overridable"])
+    }
+
+    @Test
+    fun `interface properties, objects and stdlib classes are read like any Kotlin class`() {
+        val args = storedArgs(KotlinWithInterface(), KotlinSingleton, Pair("a", 1), "last")
+
+        assertEquals(BsonDocument("label", BsonString("L")), args[0])
+        assertEquals(BsonDocument("name", BsonString("single")), args[1])
+        assertEquals(BsonDocument("first", BsonString("a")).append("second", BsonInt32(1)), args[2])
+    }
+
+    @Test
+    fun `a Kotlin exception passed as an argument stores its properties, message and cause`() {
+        val declined = KotlinDeclined(52).apply { initCause(IllegalStateException("root")) }
+
+        val stored = storedArgs(declined, "last")[0].asDocument()
+
+        assertEquals(listOf("code", "cause", "message"), stored.keys.toList())
+        assertEquals(BsonInt32(52), stored["code"])
+        assertEquals(BsonDocument("message", BsonString("root")), stored["cause"])
+        assertEquals(BsonString("card declined"), stored["message"])
+    }
+
+    @Test
+    fun `a private Kotlin class is stored by its properties, like a package-private Java class`() {
+        // kotlin-reflect refused to read it, and stored {}
+        assertEquals(BsonDocument("p", BsonString("pp")), storedArgs(privateKotlinObject())[0])
+    }
+
+    @Test
+    fun `a value class property is stored as the value class, not its underlying value`() {
+        assertEquals(
+            BsonDocument("price", BsonDocument("cents", BsonInt64(250))),
+            storedArgs(KotlinWithValue(Money(250), null))[0]
+        )
+    }
 }

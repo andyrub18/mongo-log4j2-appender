@@ -30,7 +30,8 @@ dependencies {
     implementation(platform("org.mongodb:mongodb-driver-bom:5.13.0"))
     implementation("org.mongodb:mongodb-driver-kotlin-coroutine")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
-    implementation(kotlin("reflect")) // same version as the Kotlin plugin, so it matches kotlin-stdlib
+    // Reads Kotlin classes' own description (@Metadata) to find their properties; same version as the Kotlin plugin
+    implementation(kotlin("metadata-jvm"))
 
     testImplementation(kotlin("test"))
     // log4j-core is compileOnly for consumers, but the tests need a real Log4j runtime

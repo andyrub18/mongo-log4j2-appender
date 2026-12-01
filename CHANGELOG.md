@@ -7,6 +7,15 @@ they are listed under **Changed**.
 
 ## [Unreleased]
 
+### Changed
+
+- Kotlin objects are read through their Kotlin metadata, with `kotlin-metadata-jvm` (0.9 MB), instead of
+  `kotlin-reflect` (3.6 MB). Stored documents are the same: property names, which members are left out, and
+  their order. The first Kotlin object logged costs about 66 ms instead of 220 ms or more. `kotlin-reflect`
+  still arrives through the MongoDB Kotlin driver until that dependency is replaced too.
+- A Kotlin class that isn't public, such as a `private` class, is stored by its properties, as a
+  package-private Java class already was. `kotlin-reflect` refused to read it, so it was stored as `{}`.
+
 ## [0.3.0] - 2026-11-30
 
 ### Upgrading from 0.2.0
