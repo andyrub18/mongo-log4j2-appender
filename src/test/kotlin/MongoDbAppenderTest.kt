@@ -221,6 +221,18 @@ class MongoDbAppenderTest {
     }
 
     @Test
+    fun `an event that arrives after stop is counted as dropped`() {
+        val appender = assertNotNull(configured().setShutdownTimeoutMs(300).build())
+        appender.start()
+        appender.stop()
+        val before = appender.droppedEventCount
+
+        appender.append(logEvent("too late"))
+
+        assertEquals(before + 1, appender.droppedEventCount)
+    }
+
+    @Test
     fun `events evicted by queue overflow are counted as dropped`() {
         val queueSize = 256
         val overflow = 100

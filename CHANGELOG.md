@@ -11,13 +11,18 @@ they are listed under **Changed**.
 
 - Kotlin objects are read through their Kotlin metadata, with `kotlin-metadata-jvm` (0.9 MB), instead of
   `kotlin-reflect` (3.6 MB). Stored documents are the same: property names, which members are left out, and
-  their order. The first Kotlin object logged costs about 66 ms instead of 220 ms or more. `kotlin-reflect`
-  still arrives through the MongoDB Kotlin driver until that dependency is replaced too.
+  their order. The first Kotlin object logged costs about 66 ms instead of 220 ms or more.
 - A Kotlin class that isn't public, such as a `private` class, is stored by its properties, as a
   package-private Java class already was. `kotlin-reflect` refused to read it, so it was stored as `{}`.
 - `kotlinx-datetime` (0.7 MB) is no longer a dependency. Collection names and time zones use `java.time`,
   with the same results. kotlinx-datetime values are still stored as before when your application uses
   the library.
+- MongoDB is written through its synchronous Java driver by one worker thread, instead of the Kotlin
+  coroutine driver. That drops `kotlinx-coroutines`, Reactor and the reactive-streams driver, and
+  `kotlin-reflect`, which the coroutine driver brought in. With the two changes above, the jars an
+  application inherits go from 12.1 MB to 5.3 MB, and the appender starts about 6 threads instead of
+  about 30. Stored documents, delivery and shutdown behave as before. Measured: converting and queueing
+  an event costs the logging thread less CPU than before, and queued events are written about 25% faster.
 
 ## [0.3.0] - 2026-11-30
 

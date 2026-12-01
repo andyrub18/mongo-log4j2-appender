@@ -28,7 +28,8 @@ the `skipped` attribute in `build/test-results/test/*.xml`.
 
 | File | What's in it |
 | --- | --- |
-| `src/main/kotlin/MongoDbAppender.kt` | The Log4j plugin: its `Builder` (the XML attributes), lifecycle, background worker and retry policy |
+| `src/main/kotlin/MongoDbAppender.kt` | The Log4j plugin: its `Builder` (the XML attributes), lifecycle, worker thread and retry policy |
+| `src/main/kotlin/helpers/DropOldestQueue.kt` | The bounded queue between logging threads and the worker; when full, the oldest entry makes room |
 | `src/main/kotlin/mongo/LogEntry.kt` | Turns a `LogEvent` into the stored document, including which message type goes where under `properties` |
 | `src/main/kotlin/helpers/MongoDbDocumentHelpers.kt` | Converts logged values to BSON (`toBsonValue`) and applies `excludeFields` (`BsonMapping`) |
 | `src/main/kotlin/helpers/PropertyReaders.kt` | Which properties of a Kotlin or Java object get stored, and how they're read |
@@ -47,15 +48,17 @@ Kotlin coding conventions recommend.
    driver's own events below `WARN` (`isDriverChatter`), which would otherwise feed back into the
    appender. `LogEntry.fromLogEvent()` then converts the event to BSON immediately, because logged
    objects can change afterwards and Log4j reuses its message objects. The entry goes into a bounded
-   channel; when the channel is full, the oldest entry is dropped.
-2. A single worker coroutine (`runWorker`) collects entries into a batch and writes it when
-   `batchSize` is reached or `flushIntervalMs` passes. `writeBatch` splits the batch by the collection
-   each event belongs to, which depends on the event's own timestamp, not on when it's written.
+   queue (`DropOldestQueue`) without waiting; when the queue is full, the oldest entry is dropped.
+2. One worker thread (`runWorker`, named `MongoDbAppender-<name>`) collects entries into a batch and
+   writes it with the MongoDB synchronous driver when `batchSize` is reached or `flushIntervalMs`
+   passes. `writeBatch` splits the batch by the collection each event belongs to, which depends on the
+   event's own timestamp, not on when it's written.
 3. `flushBatchResilient` inserts the batch unordered and retries only transient failures
    (`isTransient`). Each entry gets its `_id` in `LogEntry`, not from the driver, so a retried batch
    can't store an event twice.
-4. `stop()` closes the channel, waits up to `shutdownTimeoutMs` for the worker to write what's left,
-   then closes the MongoDB client.
+4. `stop()` closes the queue, waits up to `shutdownTimeoutMs` for the worker to write what's left,
+   then closes the MongoDB client. If the worker hasn't finished by then, `stop()` interrupts it and
+   counts whatever it was holding, and whatever was still queued, as dropped.
 
 ## Rules the code relies on
 
@@ -66,7 +69,9 @@ Kotlin coding conventions recommend.
 - **Report problems through Log4j's `StatusLogger`:** `ERROR` for lost events, `WARN` for problems the
   appender works around. Never use `System.out`, `System.err` or a regular Log4j logger, which could
   route the message back into this appender.
-- **Rethrow `CancellationException`.** Watch out for `runCatching`, which catches it too.
+- **An interrupt means `stop()` gave up waiting.** It can land in a wait (`InterruptedException`) or in
+  the driver (`MongoInterruptedException`); `isInterruption()` recognizes both. Let it end the worker,
+  and count every event not yet written. Never treat it as an ordinary insert failure to retry.
 - **kotlinx-datetime is optional** (`compileOnly`). Only `KotlinxDateTimeBson` may refer to it, and only
   once `KOTLINX_DATETIME_PRESENT` has found it on the class path. `WithoutKotlinxDateTimeTest` runs the
   appender without the library and fails if any other class needs it.
@@ -91,8 +96,8 @@ Kotlin coding conventions recommend.
 
 - Keep each commit to one change, with a message that says what changed and why.
 - Follow the Kotlin official code style (`kotlin.code.style=official`, which IntelliJ's formatter applies):
-  lines of at most 120 characters, and `Duration` arguments for coroutine timeouts and delays
-  (`delay(500.milliseconds)`), not bare milliseconds. Leave no compiler or IDE warnings behind.
+  lines of at most 120 characters, and `Duration` arguments for timeouts and waits
+  (`Thread.sleep(Duration.ofMillis(500))`), not bare milliseconds. Leave no compiler or IDE warnings behind.
 - When user-visible behavior changes, update the README and add a line to `CHANGELOG.md` under
   **Unreleased**.
 - Before opening a pull request, run `./gradlew build` with Docker available, so the container tests

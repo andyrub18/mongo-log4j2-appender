@@ -4,6 +4,7 @@ import io.github.andyrub18.helpers.BsonMapping
 import io.github.andyrub18.helpers.MAX_NESTING_DEPTH
 import io.github.andyrub18.mongo.LogEntry
 import org.apache.logging.log4j.Level
+import org.apache.logging.log4j.MarkerManager
 import org.apache.logging.log4j.core.impl.Log4jLogEvent
 import org.apache.logging.log4j.message.Message
 import org.apache.logging.log4j.message.ObjectMessage
@@ -12,6 +13,7 @@ import org.apache.logging.log4j.message.StringMapMessage
 import org.apache.logging.log4j.message.StructuredDataMessage
 import org.apache.logging.log4j.util.SortedArrayStringMap
 import org.bson.BsonArray
+import org.bson.BsonType
 import org.bson.BsonBoolean
 import org.bson.BsonDateTime
 import org.bson.BsonDocument
@@ -497,5 +499,49 @@ class LogEntryMappingTest {
             args[4].asDocument().map { (k, v) -> k to v.asInt32().value }
         )
         assertEquals(BsonString("America/Port-au-Prince"), args[5])
+    }
+
+    // The stored document
+
+    /** An entry with every optional field: marker, source, exception, context data. */
+    private fun fullEntry(): LogEntry {
+        val failure = IllegalStateException("card declined")
+        val event = Log4jLogEvent.newBuilder()
+            .setLoggerName("com.example.orders.OrderService")
+            .setLevel(Level.ERROR)
+            .setMarker(MarkerManager.getMarker("AUDIT"))
+            .setMessage(ParameterizedMessage("payment failed for order {}", 42, failure))
+            .setThrown(failure)
+            .setContextData(SortedArrayStringMap(mapOf("requestId" to "7f3c2a")))
+            .setSource(StackTraceElement("com.example.orders.OrderService", "place", "OrderService.kt", 7))
+            .setThreadName("http-nio-8080-exec-3")
+            .setThreadId(41)
+            .setThreadPriority(5)
+            .build()
+        return LogEntry.fromLogEvent(event, includeLocation = true)
+    }
+
+    @Test
+    fun `the stored document has fixed fields, order and BSON types`() {
+        val full = fullEntry().toDocument()
+
+        assertEquals(
+            listOf(
+                "_id" to BsonType.OBJECT_ID, "utcTimestamp" to BsonType.DATE_TIME, "level" to BsonType.STRING,
+                "loggerName" to BsonType.STRING, "threadName" to BsonType.STRING, "threadId" to BsonType.INT64,
+                "threadPriority" to BsonType.INT32, "marker" to BsonType.STRING, "source" to BsonType.DOCUMENT,
+                "contextMap" to BsonType.DOCUMENT, "renderedMessage" to BsonType.STRING,
+                "properties" to BsonType.DOCUMENT, "exception" to BsonType.DOCUMENT,
+            ),
+            full.map { (k, v) -> k to v.bsonType }
+        )
+        // marker, source and exception are left out when there are none
+        assertEquals(
+            listOf(
+                "_id", "utcTimestamp", "level", "loggerName", "threadName", "threadId", "threadPriority",
+                "contextMap", "renderedMessage", "properties",
+            ),
+            LogEntry.fromLogEvent(logEvent("plain text")).toDocument().keys.toList()
+        )
     }
 }
