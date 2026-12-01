@@ -30,6 +30,7 @@ the `skipped` attribute in `build/test-results/test/*.xml`.
 | --- | --- |
 | `src/main/kotlin/MongoDbAppender.kt` | The Log4j plugin: its `Builder` (the XML attributes), lifecycle, worker thread and retry policy |
 | `src/main/kotlin/helpers/DropOldestQueue.kt` | The bounded queue between logging threads and the worker; when full, the oldest entry makes room |
+| `src/main/kotlin/helpers/ThrottledReport.kt` | Turns a growing count, such as queue overflow, into a report at most once per interval |
 | `src/main/kotlin/mongo/LogEntry.kt` | Turns a `LogEvent` into the stored document, including which message type goes where under `properties` |
 | `src/main/kotlin/helpers/MongoDbDocumentHelpers.kt` | Converts logged values to BSON (`toBsonValue`) and applies `excludeFields` (`BsonMapping`) |
 | `src/main/kotlin/helpers/PropertyReaders.kt` | Which properties of a Kotlin or Java object get stored, and how they're read |
@@ -48,7 +49,8 @@ Kotlin coding conventions recommend.
    driver's own events below `WARN` (`isDriverChatter`), which would otherwise feed back into the
    appender. `LogEntry.fromLogEvent()` then converts the event to BSON immediately, because logged
    objects can change afterwards and Log4j reuses its message objects. The entry goes into a bounded
-   queue (`DropOldestQueue`) without waiting; when the queue is full, the oldest entry is dropped.
+   queue (`DropOldestQueue`) without waiting; when the queue is full, the oldest entry is dropped and
+   counted. The worker reports the overflow (`overflowReport`), so the logging thread only counts.
 2. One worker thread (`runWorker`, named `MongoDbAppender-<name>`) collects entries into a batch and
    writes it with the MongoDB synchronous driver when `batchSize` is reached or `flushIntervalMs`
    passes. `writeBatch` splits the batch by the collection each event belongs to, which depends on the

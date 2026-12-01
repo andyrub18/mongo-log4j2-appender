@@ -17,6 +17,7 @@ import org.apache.logging.log4j.status.StatusData
 import org.apache.logging.log4j.status.StatusListener
 import org.apache.logging.log4j.status.StatusLogger
 import java.io.ByteArrayInputStream
+import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -50,11 +51,20 @@ internal fun entriesLoggedThrough(block: (Logger) -> Unit): List<LogEntry> {
 }
 
 /** Runs [block] and returns what Log4j's status logger received meanwhile, at WARN and above. */
-internal fun captureStatus(block: () -> Unit): List<StatusData> {
-    val captured = CopyOnWriteArrayList<StatusData>()
+internal fun captureStatus(block: () -> Unit): List<StatusData> = watchStatus { received ->
+    block()
+    received
+}
+
+/**
+ * Runs [block] with the messages Log4j's status logger receives while it runs, at WARN and above. The list
+ * grows as messages arrive, so [block] can wait for one with [awaitStatus].
+ */
+internal fun <T> watchStatus(block: (received: List<StatusData>) -> T): T {
+    val received = CopyOnWriteArrayList<StatusData>()
     val listener = object : StatusListener {
         override fun log(data: StatusData) {
-            captured += data
+            received += data
         }
 
         override fun getStatusLevel(): Level = Level.WARN
@@ -62,11 +72,24 @@ internal fun captureStatus(block: () -> Unit): List<StatusData> {
     }
     StatusLogger.getLogger().registerListener(listener)
     try {
-        block()
+        return block(received)
     } finally {
         StatusLogger.getLogger().removeListener(listener)
     }
-    return captured
+}
+
+/** The first message in [received] that matches [predicate], waiting up to [timeout] for one; null if none came. */
+internal fun awaitStatus(
+    received: List<StatusData>,
+    timeout: Duration,
+    predicate: (StatusData) -> Boolean
+): StatusData? {
+    val deadline = System.nanoTime() + timeout.toNanos()
+    while (true) {
+        received.firstOrNull(predicate)?.let { return it }
+        if (System.nanoTime() - deadline >= 0) return null
+        Thread.sleep(Duration.ofMillis(10))
+    }
 }
 
 /** The status message as Log4j formats it, with its exception's text if it has one. */

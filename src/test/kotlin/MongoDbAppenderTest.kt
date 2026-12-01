@@ -13,6 +13,7 @@ import io.github.andyrub18.mongo.TIME_ZONE
 import io.github.andyrub18.mongo.WRITE_CONCERN
 import org.apache.logging.log4j.Level
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.test.assertEquals
@@ -245,15 +246,51 @@ class MongoDbAppenderTest {
                 .setShutdownTimeoutMs(300)
                 .build()
         )
-        appender.start()
-        try {
-            repeat(queueSize + overflow) { appender.append(logEvent("event $it")) }
-            assertEquals(overflow.toLong(), appender.droppedEventCount)
-        } finally {
-            appender.stop()
+        val status = captureStatus {
+            appender.start()
+            try {
+                repeat(queueSize + overflow) { appender.append(logEvent("event $it")) }
+                assertEquals(overflow.toLong(), appender.droppedEventCount)
+            } finally {
+                appender.stop()
+            }
         }
         // Mongo never answered, so stop() gave up after its timeout and discarded the full queue:
         // every event sent is accounted for as dropped.
         assertEquals((queueSize + overflow).toLong(), appender.droppedEventCount)
+        // The worker was stuck the whole time, so it reported the overflow as it ended, with the exact count
+        val report = status.single { "queue was full" in it.text }
+        assertEquals(Level.ERROR, report.level)
+        assertTrue(report.text.startsWith("MongoDbAppender overflow dropped $overflow events"), report.text)
+    }
+
+    @Test
+    fun `queue overflow is reported while it happens, not only at shutdown`() {
+        val queueSize = 256
+        // UNREACHABLE_MONGO: each attempt to reach the server takes 200 ms, so the worker takes at most a
+        // batch or two while these events go in, and most of them overflow the queue
+        val appender =
+            assertNotNull(configured().setName("burst").setMaxQueueSize(queueSize).setShutdownTimeoutMs(300).build())
+
+        watchStatus { received ->
+            appender.start()
+            try {
+                repeat(queueSize * 8) { appender.append(logEvent("event $it")) }
+
+                val report = awaitStatus(received, Duration.ofSeconds(10)) { "queue was full" in it.text }
+
+                assertNotNull(report, "no overflow report while the appender was running")
+                assertEquals(Level.ERROR, report.level)
+                assertTrue(
+                    Regex(
+                        "MongoDbAppender burst dropped [1-9][0-9]* events, oldest first, " +
+                            "because its queue was full \\(maxQueueSize 256\\).*"
+                    ).matches(report.text),
+                    report.text
+                )
+            } finally {
+                appender.stop()
+            }
+        }
     }
 }

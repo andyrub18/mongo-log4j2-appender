@@ -103,7 +103,7 @@ as usual. A `<Property>` element nested *inside* the appender is ignored.
 | `timeZone` | `UTC` | IANA zone used for the collection date suffix (the date each event was logged), e.g. `America/Port-au-Prince`. An unknown zone falls back to UTC with a status error. Timestamps inside documents are always UTC. |
 | `batchSize` | `500` | Events per insert. Minimum 1. |
 | `flushIntervalMs` | `2000` | Maximum time an event waits before its batch is written. Minimum 1. |
-| `maxQueueSize` | `8192` | Events held in memory while waiting to be written. When full, the oldest event is dropped. Minimum 256. |
+| `maxQueueSize` | `8192` | Events held in memory while waiting to be written. When full, the oldest event is dropped and reported (see [High volume](#high-volume)). Minimum 256. |
 | `writeConcern` | `W1` | `W1` (or `ACKNOWLEDGED`), `W2`, `W3`, `MAJORITY`, `W0` (or `UNACKNOWLEDGED`), case-insensitive. An unknown value falls back to `W1` with a status error. With `W0` the server reports no errors, so documents it rejects are lost silently. |
 | `shutdownTimeoutMs` | `10000` | How long shutdown waits for queued events to be written before discarding them. `0` means don't wait. |
 | `serializeObjects` | `true` | Store logged objects as nested documents of their properties (see [How values are stored](#how-values-are-stored)). `false` stores their `toString()`. |
@@ -276,7 +276,9 @@ db.app_logs_202610.find({ "contextMap.requestId": "7f3c2a" })
   queue. Nothing waits on MongoDB.
 - **One background thread**, `MongoDbAppender-<name>`, writes batches when `batchSize` is reached or
   `flushIntervalMs` passes.
-- **When the queue is full**, the oldest events are dropped.
+- **When the queue is full**, the oldest events are dropped to make room for new ones. The appender
+  reports it at `ERROR` as soon as it starts, then at most once a minute while it continues. See
+  [High volume](#high-volume).
 - **Network errors, MongoDB being unreachable and replica-set elections** are retried up to 5 times
   with increasing delays. Each event carries its own `_id`, so a retried batch never stores
   duplicates.
@@ -292,9 +294,92 @@ db.app_logs_202610.find({ "contextMap.requestId": "7f3c2a" })
   receives as dropped. It reports that once, not once per event.
 
 The appender reports problems through Log4j's status logger. Lost events are reported at `ERROR`,
-which Log4j shows by default. Retries and other recovered problems are reported at `WARN`; use
-`<Configuration status="warn">` to see them. In code, `MongoDbAppender.droppedEventCount` gives the
-total number of events lost so far.
+which Log4j shows by default, and on shutdown the appender reports the total it lost. Retries and
+other recovered problems are reported at `WARN`; use `<Configuration status="warn">` to see them. In
+code, `MongoDbAppender.droppedEventCount` gives the total number of events lost so far (see
+[Finding out](#finding-out)).
+
+## High volume
+
+Logging never waits for MongoDB. The other side of that promise is that when your application logs
+faster than MongoDB can store events, the appender drops events rather than slow your application
+down. This section explains when that happens, how you find out, and what you can change.
+
+### When events are dropped
+
+- **Below the rate MongoDB can store, never.** The queue stays nearly empty.
+- **A burst above that rate is absorbed by the queue**, which holds `maxQueueSize` events (8,192 by
+  default) and empties again once the burst is over.
+- **A sustained rate above it loses the difference.** Once the queue is full, each new event pushes out
+  the oldest one still waiting. A larger queue only delays the first drop; it doesn't let more events
+  through.
+- **While MongoDB is unreachable**, nothing is written. The queue fills at your logging rate, then
+  keeps only the most recent `maxQueueSize` events, which are written once MongoDB is back. At 1,000
+  events/s, the default queue covers about 8 seconds of outage. Meanwhile the worker keeps trying the
+  batch it holds: each batch is tried 5 times, then dropped, which takes about two and a half minutes
+  with the driver's default 30-second server selection timeout.
+- **At startup**, nothing is written until the appender has connected to MongoDB. At 20,000 events/s
+  the default queue fills in 0.4 seconds, which can be less than connecting takes. If your application
+  logs heavily from its first second, raise `maxQueueSize`.
+
+### What sets the rate
+
+One background thread writes one batch at a time, so the rate depends on how long a batch takes:
+
+- the network round trip to MongoDB, since each batch waits for the server's answer;
+- `writeConcern`: `MAJORITY` waits for most of the replica set, `W1` (the default) only for the
+  primary;
+- the size of your documents, and how many `indexedFields` you have, since every index is updated on
+  every insert;
+- MongoDB's own load and disks;
+- CPU on your side: the worker thread competes with your application's threads, the logging ones
+  included.
+
+For a sense of scale, on a laptop (Intel i5-1240P, 16 logical cores) with MongoDB 8 running locally
+and small documents holding a nested object, the worker stored over 100,000 events/s while the CPU was
+otherwise idle. With 16 threads logging a steady 50,000 events/s for 30 seconds, nothing was dropped.
+When those threads logged as fast as they could, over a million events/s, they left the worker so
+little CPU that it stored about 35,000 events/s, and the rest were dropped. With MongoDB across a
+network, each batch also waits for a round trip, so measure with your own setup before relying on a
+number.
+
+### Finding out
+
+- The appender reports overflow at `ERROR` through Log4j's status logger as soon as it starts, then at
+  most once a minute while it continues, each time with the number dropped since the previous report:
+
+  ```text
+  MongoDbAppender MongoDb dropped 1520 events, oldest first, because its queue was full (maxQueueSize 8192): events arrive faster than they are written. Reported at most once a minute
+  ```
+
+- On shutdown, it reports the total number of events it lost, for any reason.
+- `droppedEventCount` gives that total in code, for a metric or a health check:
+
+  ```kotlin
+  // LoggerContext from org.apache.logging.log4j.core
+  val context = LogManager.getContext(false) as LoggerContext
+  val dropped = context.configuration.getAppender<MongoDbAppender>("MongoDb")?.droppedEventCount ?: 0L
+  ```
+
+  Look the appender up each time you read the count: reloading the configuration replaces the
+  appender, and the new one counts from 0.
+
+### Keeping up
+
+Roughly in order of payoff:
+
+1. **Send MongoDB only what you'll query.** Give its `AppenderRef` a level, such as
+   `<AppenderRef ref="MongoDb" level="info"/>`, and leave `DEBUG` to your file appenders. A
+   `BurstFilter` on the appender caps the rate of lower-level events and lets errors through. Events a
+   filter rejects never reach the appender, so they aren't counted as dropped.
+2. **Raise `batchSize`**, for example to 2,000, when MongoDB is across a network. Each batch costs one
+   round trip, so larger batches cost fewer per event.
+3. **Raise `maxQueueSize`** to ride out longer bursts, outages and startup. Each queued event holds its
+   document in memory, so the queue's memory use grows with it.
+4. **Keep inserts cheap:** the default `writeConcern="W1"` rather than `MAJORITY`, and only the
+   `indexedFields` you filter on.
+5. **Split the load across appenders.** Each has its own worker thread and connection, so two
+   appenders fed by different loggers write in parallel, even to the same collection.
 
 ## Performance
 
