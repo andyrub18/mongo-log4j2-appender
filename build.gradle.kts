@@ -99,6 +99,17 @@ kapt{
 tasks.test {
     useJUnitPlatform()
 }
+
+// Runs the tests on another MongoDB driver: ./gradlew test -PtestMongoDriver=4.10.2. An application whose build
+// manages the driver's version, as Spring Boot does, runs the appender on that version; the library itself stays
+// compiled against the BOM's version, as published. See CONTRIBUTING, "MongoDB driver 4.10 or later".
+providers.gradleProperty("testMongoDriver").orNull?.let { driver ->
+    configurations.matching { it.name == "testCompileClasspath" || it.name == "testRuntimeClasspath" }.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.mongodb" && requested.name != "mongodb-driver-bom") useVersion(driver)
+        }
+    }
+}
 kotlin {
     // Every public declaration must say so explicitly, so nothing joins the library's API by accident
     explicitApi()
