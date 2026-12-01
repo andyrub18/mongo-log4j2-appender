@@ -37,6 +37,29 @@ internal data class LogEntry(
     val properties: BsonDocument,
     val exception: BsonDocument?
 ) {
+    /**
+     * The document stored in MongoDB. Its field names, order and BSON types are a contract (README, "Stored
+     * documents"): `_id`, then the fields in the order declared above, with marker, source and exception left
+     * out when they're null.
+     */
+    fun toDocument(): BsonDocument {
+        val doc = BsonDocument()
+            .append("_id", BsonObjectId(id))
+            .append("utcTimestamp", utcTimestamp)
+            .append("level", BsonString(level))
+            .append("loggerName", BsonString(loggerName))
+            .append("threadName", BsonString(threadName))
+            .append("threadId", BsonInt64(threadId))
+            .append("threadPriority", BsonInt32(threadPriority))
+        marker?.let { doc.append("marker", BsonString(it)) }
+        source?.let { doc.append("source", it) }
+        doc.append("contextMap", contextMap)
+            .append("renderedMessage", BsonString(renderedMessage))
+            .append("properties", properties)
+        exception?.let { doc.append("exception", it) }
+        return doc
+    }
+
     companion object {
         private val statusLogger = StatusLogger.getLogger()
 
