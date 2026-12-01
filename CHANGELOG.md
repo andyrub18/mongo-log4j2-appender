@@ -21,8 +21,11 @@ they are listed under **Changed**.
   coroutine driver. That drops `kotlinx-coroutines`, Reactor and the reactive-streams driver, and
   `kotlin-reflect`, which the coroutine driver brought in. With the two changes above, the jars an
   application inherits go from 12.1 MB to 5.3 MB, and the appender starts about 6 threads instead of
-  about 30. Stored documents, delivery and shutdown behave as before. Measured: converting and queueing
-  an event costs the logging thread less CPU than before, and queued events are written about 25% faster.
+  about 30. Stored documents, delivery and shutdown behave as before. Measured against 0.3.0 with 16
+  threads logging for 30 seconds: at 50,000 events/s, `append()` takes 2.7 µs at the median and 11.6 µs at
+  p99 (0.3.0: 4.0 and 17.3 µs). When logging far outpaces what MongoDB can store, the median call takes
+  5 µs instead of 8.7 µs, p99 stays near 20 µs, p99.9 drops from 183 to 44 µs, and about 50% more events
+  reach MongoDB.
 
 ## [0.3.0] - 2026-11-30
 
