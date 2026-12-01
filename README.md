@@ -17,11 +17,12 @@ db.app_logs_202610.find({ "properties.args.customer.name": "alice" })
 
 - Java 21 or later
 - Log4j 2 (`log4j-core`, provided by your application; built against 2.26.1)
+- MongoDB Java driver 4.10 or later (`mongodb-driver-sync`, a dependency; built against 5.13)
 - MongoDB (tested against MongoDB 8)
 
-The MongoDB Java driver (`mongodb-driver-sync`) and kotlin-metadata-jvm come in as dependencies. If your
-application uses MongoDB too, for example through Spring Data, Spring Boot's dependency management keeps
-every MongoDB driver jar at one version.
+The MongoDB driver and kotlin-metadata-jvm come in as dependencies. If your application uses MongoDB too,
+for example through Spring Data, Spring Boot's dependency management keeps every MongoDB driver jar at
+Spring Boot's version. That version must be 4.10 or later, which means Spring Boot 3.2 or later.
 
 ## Installation
 
@@ -33,7 +34,7 @@ repositories {
 }
 
 dependencies {
-    implementation("io.github.andyrub18:mongo-log4j2-appender:0.3.0")
+    implementation("io.github.andyrub18:mongo-log4j2-appender:0.4.0")
 }
 ```
 
@@ -43,7 +44,7 @@ Maven:
 <dependency>
   <groupId>io.github.andyrub18</groupId>
   <artifactId>mongo-log4j2-appender</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0</version>
 </dependency>
 ```
 
@@ -395,8 +396,8 @@ your other appenders, whereas `%c` (the logger name) is free.
 
 ## Changes and upgrading
 
-[CHANGELOG.md](CHANGELOG.md) lists what changed in each version, including what to adjust when you
-upgrade from 0.1.x.
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each version and, for each, what to check when you
+upgrade.
 
 ## Contributing
 

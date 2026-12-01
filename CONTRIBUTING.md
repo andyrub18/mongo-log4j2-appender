@@ -19,6 +19,7 @@ on, and how releases are made. For what the library does and how to configure it
 | `./gradlew test` | Run all tests |
 | `./gradlew test --tests 'io.github.andyrub18.LogEntryMappingTest'` | Run one test class |
 | `./gradlew build` | Compile, test and package |
+| `./gradlew test -PtestMongoDriver=4.10.2` | Run the tests on the oldest MongoDB driver the appender supports |
 | `./gradlew publishToMavenLocal` | Install into `~/.m2` to try the library from another project |
 
 To check that the container tests really ran, look at `build/reports/tests/test/index.html` or count
@@ -77,6 +78,11 @@ Kotlin coding conventions recommend.
 - **kotlinx-datetime is optional** (`compileOnly`). Only `KotlinxDateTimeBson` may refer to it, and only
   once `KOTLINX_DATETIME_PRESENT` has found it on the class path. `WithoutKotlinxDateTimeTest` runs the
   appender without the library and fails if any other class needs it.
+- **MongoDB driver 4.10 or later.** The library is compiled against the BOM's driver, but an application
+  whose build manages the driver's version, as Spring Boot does, runs it on that version instead. Use no
+  driver API added after 4.10, nor one whose signature changed since: `MongoDatabase.listCollectionNames()`
+  returns a different type from 5.0, for example. Name newer error labels as strings, as `isTransient`
+  does. After changing driver calls, run `./gradlew test -PtestMongoDriver=4.10.2`.
 - **Keep the public API small.** Explicit API mode is on, so every public declaration must say so.
   Make new declarations `internal` unless users need them. Today the public API is the appender, its
   `Builder` and `droppedEventCount`.

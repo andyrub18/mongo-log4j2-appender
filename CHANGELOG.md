@@ -7,6 +7,22 @@ they are listed under **Changed**.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-01
+
+### Upgrading from 0.3.0
+
+- Depend on `io.github.andyrub18:mongo-log4j2-appender:0.4.0`. Log4j configuration files and code need no
+  change. Stored documents are the same, except that a Kotlin class that isn't public is now stored by its
+  properties instead of as `{}`.
+- The appender no longer brings in `kotlinx-coroutines`, `kotlinx-datetime`, `kotlin-reflect`, Reactor, or
+  the MongoDB coroutine and reactive-streams drivers. If your application uses one of them without
+  declaring it, add it to your own dependencies.
+- If your build manages the MongoDB driver's version, as Spring Boot does, that version must be 4.10 or
+  later, which means Spring Boot 3.2 or later.
+- Queue overflow is now reported at `ERROR` while it happens. If the report appears, those events were
+  already being dropped with 0.3.0, only without a word; the README's **High volume** section explains
+  what to change.
+
 ### Changed
 
 - Kotlin objects are read through their Kotlin metadata, with `kotlin-metadata-jvm` (0.9 MB), instead of
@@ -141,6 +157,7 @@ they are listed under **Changed**.
 
 First version.
 
-[Unreleased]: https://github.com/andyrub18/mongo-log4j2-appender/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/andyrub18/mongo-log4j2-appender/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/andyrub18/mongo-log4j2-appender/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/andyrub18/mongo-log4j2-appender/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/andyrub18/mongo-log4j2-appender/releases/tag/v0.2.0
