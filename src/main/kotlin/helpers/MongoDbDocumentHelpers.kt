@@ -1,8 +1,6 @@
 package io.github.andyrub18.helpers
 
 import io.github.andyrub18.mongo.SERIALIZE_OBJECTS
-import kotlinx.datetime.*
-import kotlinx.datetime.TimeZone
 import org.bson.*
 import org.bson.types.Decimal128
 import org.bson.types.ObjectId
@@ -20,6 +18,13 @@ import kotlin.time.Instant
 
 /** Nesting levels converted before falling back to toString(); bounds cycles and very large object graphs. */
 internal const val MAX_NESTING_DEPTH = 8
+
+// kotlinx-datetime is optional (compileOnly). Looked up once; its classes are touched only if it's there.
+private val KOTLINX_DATETIME_PRESENT: Boolean =
+    runCatching { Class.forName("kotlinx.datetime.LocalDate", false, BsonMapping::class.java.classLoader) }.isSuccess
+
+private fun kotlinxDateTimeToBson(value: Any): BsonValue? =
+    if (KOTLINX_DATETIME_PRESENT) KotlinxDateTimeBson.toBson(value) else null
 
 /**
  * How logged values become BSON; built once per appender.
@@ -144,31 +149,12 @@ internal fun Any?.toBsonValue(mapping: BsonMapping = BsonMapping.DEFAULT, depth:
         is BigDecimal -> BsonDecimal128(Decimal128(this))
         is BigInteger -> BsonDecimal128(Decimal128(BigDecimal(this)))
 
-        // kotlinx.datetime types (UTC semantics for instants)
+        // The standard library's instant (kotlin.time.Instant)
         is Instant -> BsonDateTime(this.toEpochMilliseconds())
-        is LocalDateTime -> BsonDateTime(this.toInstant(TimeZone.UTC).toEpochMilliseconds())
-        is LocalDate -> BsonString(this.toString())
-        is LocalTime -> BsonString(this.toString())
-        is DatePeriod -> BsonDocument().also { d ->
-            d.append("years", BsonInt32(this.years))
-            d.append("months", BsonInt32(this.months))
-            d.append("days", BsonInt32(this.days))
-        }
-
-        is DateTimePeriod -> BsonDocument().also { d ->
-            d.append("years", BsonInt32(this.years))
-            d.append("months", BsonInt32(this.months))
-            d.append("days", BsonInt32(this.days))
-            d.append("hours", BsonInt32(this.hours))
-            d.append("minutes", BsonInt32(this.minutes))
-            d.append("seconds", BsonInt32(this.seconds))
-            d.append("nanoseconds", BsonInt32(this.nanoseconds))
-        }
-
-        is TimeZone -> BsonString(this.id)
 
         // java.time / java.util dates: real BSON dates, so range queries and sorting work. Must precede the
-        // Comparable fallback below, which would store them as text. Same rules as the kotlinx types above.
+        // Comparable fallback below, which would store them as text. kotlinx-datetime values follow the same
+        // rules (see KotlinxDateTimeBson).
         is java.time.Instant -> BsonDateTime(this.toEpochMilli())
         is java.time.ZonedDateTime -> BsonDateTime(this.toInstant().toEpochMilli())
         is java.time.OffsetDateTime -> BsonDateTime(this.toInstant().toEpochMilli())
@@ -194,9 +180,9 @@ internal fun Any?.toBsonValue(mapping: BsonMapping = BsonMapping.DEFAULT, depth:
         is DoubleAdder -> BsonDouble(sum())
         is AtomicReference<*> -> nested(depth) { get().toBsonValue(mapping, depth + 1) }
 
-        is Comparable<*> -> BsonString(this.toString()) // Fallback for other comparable types
-
-        else -> when {
+        // kotlinx-datetime values first: they are Comparable, and the fallback below would store them as text
+        else -> kotlinxDateTimeToBson(this) ?: when {
+            this is Comparable<*> -> BsonString(toString()) // Fallback for other comparable types
             !mapping.serializeObjects -> BsonString(toString())
 
             // Any other JDK class (URL, Locale, InetSocketAddress, Thread, ...): its text. Its getters are never

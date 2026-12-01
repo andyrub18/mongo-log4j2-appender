@@ -32,6 +32,7 @@ the `skipped` attribute in `build/test-results/test/*.xml`.
 | `src/main/kotlin/mongo/LogEntry.kt` | Turns a `LogEvent` into the stored document, including which message type goes where under `properties` |
 | `src/main/kotlin/helpers/MongoDbDocumentHelpers.kt` | Converts logged values to BSON (`toBsonValue`) and applies `excludeFields` (`BsonMapping`) |
 | `src/main/kotlin/helpers/PropertyReaders.kt` | Which properties of a Kotlin or Java object get stored, and how they're read |
+| `src/main/kotlin/helpers/KotlinxDateTimeBson.kt` | How kotlinx-datetime values are stored, for applications that have the library |
 | `src/main/kotlin/helpers/MongoDbHelpers.kt` | Collection and index setup |
 | `src/main/kotlin/mongo/RollingInterval.kt` | Collection names (`app_logs_202610`, ...) |
 | `src/main/kotlin/mongo/Defaults.kt` | Default value of every attribute |
@@ -66,6 +67,9 @@ Kotlin coding conventions recommend.
   appender works around. Never use `System.out`, `System.err` or a regular Log4j logger, which could
   route the message back into this appender.
 - **Rethrow `CancellationException`.** Watch out for `runCatching`, which catches it too.
+- **kotlinx-datetime is optional** (`compileOnly`). Only `KotlinxDateTimeBson` may refer to it, and only
+  once `KOTLINX_DATETIME_PRESENT` has found it on the class path. `WithoutKotlinxDateTimeTest` runs the
+  appender without the library and fails if any other class needs it.
 - **Keep the public API small.** Explicit API mode is on, so every public declaration must say so.
   Make new declarations `internal` unless users need them. Today the public API is the appender, its
   `Builder` and `droppedEventCount`.

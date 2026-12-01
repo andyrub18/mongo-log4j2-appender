@@ -50,7 +50,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.datetime.TimeZone
 import org.apache.logging.log4j.Level
 import org.apache.logging.log4j.core.Appender
 import org.apache.logging.log4j.core.Core
@@ -63,6 +62,9 @@ import org.apache.logging.log4j.core.config.plugins.PluginBuilderFactory
 import org.apache.logging.log4j.core.config.plugins.PluginElement
 import org.apache.logging.log4j.core.config.plugins.validation.constraints.Required
 import org.apache.logging.log4j.status.StatusLogger
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.HashSet
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -70,7 +72,6 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Instant
 import org.apache.logging.log4j.core.util.Builder as Log4jBuilder
 
 @Plugin(
@@ -90,7 +91,7 @@ public class MongoDbAppender internal constructor(
     internal val maxQueueSize: Int,
     internal val writeConcernStr: String?,
     internal val shutdownTimeoutMs: Long = SHUTDOWN_TIMEOUT_MS,
-    internal val timeZone: TimeZone = TimeZone.UTC,
+    internal val timeZone: ZoneId = ZoneOffset.UTC,
     internal val serializeObjects: Boolean = SERIALIZE_OBJECTS,
     internal val excludeFields: List<String> = emptyList(),
     internal val includeLocation: Boolean = INCLUDE_LOCATION,
@@ -359,7 +360,7 @@ public class MongoDbAppender internal constructor(
         val second = Math.floorDiv(millis, 1_000L)
         if (second != namedSecond) {
             namedCollection = RollingInterval.getCollectionName(
-                baseCollectionName, rollingInterval, timeZone, Instant.fromEpochMilliseconds(millis)
+                baseCollectionName, rollingInterval, timeZone, Instant.ofEpochMilli(millis)
             )
             namedSecond = second
         }
@@ -596,10 +597,10 @@ public class MongoDbAppender internal constructor(
             if (writeConcernNamed(writeConcern) == null) {
                 statusLogger.error("MongoDbAppender {}: unknown writeConcern '{}', using W1", name, writeConcern)
             }
-            val zone = runCatching { TimeZone.of(timeZone) }.getOrElse {
+            val zone = runCatching { ZoneId.of(timeZone) }.getOrElse {
                 // Keep logging (in UTC-named collections) rather than losing the appender over a typo
                 statusLogger.error("MongoDbAppender {}: unknown timeZone '{}', using UTC", name, timeZone)
-                TimeZone.UTC
+                ZoneOffset.UTC
             }
             return MongoDbAppender(
                 name = name,

@@ -1,50 +1,27 @@
 package io.github.andyrub18.mongo
 
-import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.format
-import kotlinx.datetime.format.DateTimeFormat
-import kotlinx.datetime.format.Padding
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Clock
-import kotlin.time.Instant
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
-internal enum class RollingInterval(val format: DateTimeFormat<LocalDateTime>) {
-    Year(LocalDateTime.Format {
-        year()
-    }),
-    Month(LocalDateTime.Format {
-        year()
-        monthNumber(Padding.ZERO)
-    }),
-    Day(LocalDateTime.Format {
-        year()
-        monthNumber(Padding.ZERO)
-        day(Padding.ZERO)
-    }),
-    Hour(LocalDateTime.Format {
-        year()
-        monthNumber(Padding.ZERO)
-        day(Padding.ZERO)
-        hour(Padding.ZERO)
-    }),
-    Minute(LocalDateTime.Format {
-        year()
-        monthNumber(Padding.ZERO)
-        day(Padding.ZERO)
-        hour(Padding.ZERO)
-        minute(Padding.ZERO)
-    });
+/** How often a new collection starts, and the date suffix that names it (`app_logs_202610` for Month). */
+internal enum class RollingInterval(pattern: String) {
+    Year("uuuu"),
+    Month("uuuuMM"),
+    Day("uuuuMMdd"),
+    Hour("uuuuMMddHH"),
+    Minute("uuuuMMddHHmm");
+
+    // Formatters are immutable and safe to share between threads
+    private val suffix: DateTimeFormatter = DateTimeFormatter.ofPattern(pattern)
 
     companion object {
         fun getCollectionName(
             collectionName: String,
             interval: RollingInterval,
-            timeZone: TimeZone = TimeZone.UTC,
-            now: Instant = Clock.System.now()
-        ): String {
-            val local = now.toLocalDateTime(timeZone)
-            return "${collectionName}_${local.format(interval.format)}"
-        }
+            timeZone: ZoneId = ZoneOffset.UTC,
+            now: Instant = Instant.now()
+        ): String = "${collectionName}_${interval.suffix.format(now.atZone(timeZone))}"
     }
 }

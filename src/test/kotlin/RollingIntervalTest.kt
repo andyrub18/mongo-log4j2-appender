@@ -1,10 +1,11 @@
 package io.github.andyrub18
 
 import io.github.andyrub18.mongo.RollingInterval
-import kotlinx.datetime.TimeZone
 import org.junit.jupiter.api.Test
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.test.assertEquals
-import kotlin.time.Instant
 
 class RollingIntervalTest {
 
@@ -15,12 +16,12 @@ class RollingIntervalTest {
     fun `collection names follow the configured time zone`() {
         assertEquals(
             "logs_20261003",
-            RollingInterval.getCollectionName("logs", RollingInterval.Day, TimeZone.UTC, lateEveningInHaiti)
+            RollingInterval.getCollectionName("logs", RollingInterval.Day, ZoneOffset.UTC, lateEveningInHaiti)
         )
         assertEquals(
             "logs_20261002",
             RollingInterval.getCollectionName(
-                "logs", RollingInterval.Day, TimeZone.of("America/Port-au-Prince"), lateEveningInHaiti
+                "logs", RollingInterval.Day, ZoneId.of("America/Port-au-Prince"), lateEveningInHaiti
             )
         )
     }
@@ -29,10 +30,10 @@ class RollingIntervalTest {
     fun `every interval names collections with zero-padded date digits`() {
         val instant = Instant.parse("2026-01-02T03:04:05Z")
         // Kathmandu is UTC+5:45, so the minutes differ from UTC's too: 08:49 local
-        val kathmandu = TimeZone.of("Asia/Kathmandu")
+        val kathmandu = ZoneId.of("Asia/Kathmandu")
 
         val names = RollingInterval.entries.map { interval ->
-            RollingInterval.getCollectionName("logs", interval, TimeZone.UTC, instant) to
+            RollingInterval.getCollectionName("logs", interval, ZoneOffset.UTC, instant) to
                     RollingInterval.getCollectionName("logs", interval, kathmandu, instant)
         }
 

@@ -23,8 +23,8 @@ dependencies {
 
     // The public API (the appender and its builder) is built on Log4j types
     api("org.apache.logging.log4j:log4j-api:2.26.1")
-    // Used internally only (collection naming, date conversion), so not on consumers' compile classpath
-    implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.8.0")
+    // Optional: its values are stored when the application has the library, which then provides it
+    compileOnly("org.jetbrains.kotlinx:kotlinx-datetime:0.8.0")
 
     // MongoDB Kotlin coroutine driver
     implementation(platform("org.mongodb:mongodb-driver-bom:5.13.0"))
@@ -34,6 +34,7 @@ dependencies {
     implementation(kotlin("metadata-jvm"))
 
     testImplementation(kotlin("test"))
+    testImplementation("org.jetbrains.kotlinx:kotlinx-datetime:0.8.0")
     // log4j-core is compileOnly for consumers, but the tests need a real Log4j runtime
     testImplementation("org.apache.logging.log4j:log4j-core:2.26.1")
     testImplementation(platform("org.junit:junit-bom:6.0.3"))
