@@ -6,19 +6,26 @@ import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoClientSettings
 import com.mongodb.MongoConnectionPoolClearedException
 import com.mongodb.MongoException
+import com.mongodb.MongoInterruptedException
 import com.mongodb.MongoNodeIsRecoveringException
 import com.mongodb.MongoNotPrimaryException
 import com.mongodb.MongoSocketException
 import com.mongodb.MongoTimeoutException
 import com.mongodb.WriteConcern
 import com.mongodb.bulk.BulkWriteError
+import com.mongodb.client.MongoClient
+import com.mongodb.client.MongoClients
+import com.mongodb.client.MongoCollection
+import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.InsertManyOptions
 import com.mongodb.spi.dns.DnsClient
-import com.mongodb.kotlin.client.coroutine.MongoClient
-import com.mongodb.kotlin.client.coroutine.MongoCollection
-import com.mongodb.kotlin.client.coroutine.MongoDatabase
+import io.github.andyrub18.helpers.BsonMapping
+import io.github.andyrub18.helpers.DropOldestQueue
+import io.github.andyrub18.helpers.createCollectionIfMissing
+import io.github.andyrub18.helpers.ensureLogIndexes
 import io.github.andyrub18.mongo.BATCH_SIZE
 import io.github.andyrub18.mongo.DEFAULT_COLLECTION_NAME
+import io.github.andyrub18.mongo.EXCLUDE_FIELDS
 import io.github.andyrub18.mongo.FLUSH_INTERVAL_MS
 import io.github.andyrub18.mongo.INCLUDE_LOCATION
 import io.github.andyrub18.mongo.INDEXED_FIELDS
@@ -26,30 +33,10 @@ import io.github.andyrub18.mongo.LogEntry
 import io.github.andyrub18.mongo.MAX_QUEUE_SIZE
 import io.github.andyrub18.mongo.ROLLING_INTERVAL
 import io.github.andyrub18.mongo.RollingInterval
-import io.github.andyrub18.mongo.EXCLUDE_FIELDS
 import io.github.andyrub18.mongo.SERIALIZE_OBJECTS
 import io.github.andyrub18.mongo.SHUTDOWN_TIMEOUT_MS
 import io.github.andyrub18.mongo.TIME_ZONE
 import io.github.andyrub18.mongo.WRITE_CONCERN
-import io.github.andyrub18.helpers.BsonMapping
-import io.github.andyrub18.helpers.ensureLogIndexes
-import io.github.andyrub18.helpers.createCollectionIfMissing
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ChannelResult
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.selects.onTimeout
-import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.withTimeoutOrNull
 import org.apache.logging.log4j.Level
 import org.apache.logging.log4j.core.Appender
 import org.apache.logging.log4j.core.Core
@@ -62,16 +49,20 @@ import org.apache.logging.log4j.core.config.plugins.PluginBuilderFactory
 import org.apache.logging.log4j.core.config.plugins.PluginElement
 import org.apache.logging.log4j.core.config.plugins.validation.constraints.Required
 import org.apache.logging.log4j.status.StatusLogger
+import org.bson.BsonDocument
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.HashSet
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.random.Random
-import kotlin.time.Duration.Companion.milliseconds
 import org.apache.logging.log4j.core.util.Builder as Log4jBuilder
 
 @Plugin(
@@ -99,9 +90,13 @@ public class MongoDbAppender internal constructor(
 ) : AbstractAppender(name, filter, null, true, emptyArray()) {
     private lateinit var client: MongoClient
     private lateinit var database: MongoDatabase
-    private lateinit var scope: CoroutineScope
-    private lateinit var channel: Channel<LogEntry>
-    private var worker: Job? = null
+    private lateinit var queue: DropOldestQueue<LogEntry>
+    private lateinit var indexBuilders: ExecutorService
+    private var worker: Thread? = null
+
+    // Set when stop() gives up waiting: whatever the worker is doing is cut short and counted as dropped
+    @Volatile
+    private var aborting = false
 
     private val dropped = AtomicLong(0)
     private val notRunningReported = AtomicBoolean(false)
@@ -114,32 +109,32 @@ public class MongoDbAppender internal constructor(
      */
     public val droppedEventCount: Long get() = dropped.get()
 
-
     override fun start() {
         try {
-            // The driver's default codecs are enough: its Kotlin data class codec encodes LogEntry, and every
-            // logged value is already converted to BSON by the time it gets there
             val settings = MongoClientSettings.builder()
                 .applyConnectionString(ConnectionString(connectionString))
                 .build()
 
-            client = MongoClient.create(settings)
+            client = MongoClients.create(settings)
             database = client
                 .getDatabase(databaseName)
                 .withWriteConcern(writeConcernStr?.let(::writeConcernNamed) ?: WriteConcern.W1)
 
-            channel = Channel(
-                capacity = maxQueueSize,
-                onBufferOverflow = BufferOverflow.DROP_OLDEST,
-                // Fires for the entry evicted on overflow and for entries discarded by channel.cancel()
-                onUndeliveredElement = { dropped.incrementAndGet() }
+            // Index builds are rare (one per new collection): a daemon thread runs each and exits after a minute
+            // idle. Not virtual threads: their socket I/O makes the JDK start scheduler and poller threads that
+            // then stay for the life of the JVM.
+            indexBuilders = Executors.newCachedThreadPool(
+                Thread.ofPlatform().daemon().name("MongoDbAppender-$name-indexes-", 0).factory()
             )
-
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            worker = scope.launch { runWorker() }
+            // Evicted on overflow: never reaches MongoDB
+            queue = DropOldestQueue(maxQueueSize) { dropped.incrementAndGet() }
+            // One thread writes everything, so batches go out in order and the worker's state needs no locks.
+            // A daemon, so it never keeps the JVM alive on its own.
+            worker = Thread.ofPlatform().daemon().name("MongoDbAppender-$name").start { runWorker() }
         } catch (t: Throwable) {
-            // The channel is never created, so append() counts every event as dropped from here on
+            // append() counts every event as dropped from here on: the queue either doesn't exist or is closed
             statusLogger.error("MongoDbAppender {} failed to start", name, t)
+            if (this::queue.isInitialized) queue.close()
             if (this::client.isInitialized) runCatching { client.close() }
         }
         super.start()
@@ -149,7 +144,7 @@ public class MongoDbAppender internal constructor(
         if (event == null) return
         // Ignored, not dropped: see isDriverChatter
         if (event.isDriverChatter()) return
-        if (!this::channel.isInitialized) {
+        if (!this::queue.isInitialized) {
             // start() failed: no worker will ever write this event
             dropped.incrementAndGet()
             if (notRunningReported.compareAndSet(false, true)) {
@@ -169,9 +164,8 @@ public class MongoDbAppender internal constructor(
             return
         }
 
-        // With DROP_OLDEST this only fails once the channel is closed; overflow is counted by onUndeliveredElement
-        val result = channel.trySend(entry)
-        if (!result.isSuccess) dropped.incrementAndGet()
+        // Never waits. Fails only once the queue is closed (stopping); overflow is counted by the queue itself
+        if (!queue.offer(entry)) dropped.incrementAndGet()
     }
 
     // Log4j stops appenders through stop(timeout, unit); the no-arg stop() delegates here with a timeout of 0.
@@ -180,31 +174,35 @@ public class MongoDbAppender internal constructor(
         super.stop(timeout, timeUnit, false)
         val waitMs = if (timeout > 0) timeUnit.toMillis(timeout) else shutdownTimeoutMs
         try {
-            if (this::channel.isInitialized) channel.close()
-            worker?.let { job ->
-                val drained = runBlocking { withTimeoutOrNull(waitMs.milliseconds) { job.join() } } != null
-                if (!drained) {
+            // The worker writes what's left, then ends; events appended from now on are refused and counted
+            if (this::queue.isInitialized) queue.close()
+            worker?.let { thread ->
+                if (waitMs > 0) thread.join(Duration.ofMillis(waitMs))
+                if (thread.isAlive) {
                     statusLogger.error(
                         "MongoDbAppender {} did not drain within {} ms; discarding pending events",
                         name,
                         waitMs
                     )
-                    channel.cancel()
-                    job.cancel()
-                    runBlocking { withTimeoutOrNull(1_000L.milliseconds) { job.join() } }
+                    aborting = true
+                    thread.interrupt()
+                    thread.join(Duration.ofSeconds(1))
                 }
             }
+            // After an abort, whatever is still queued never reaches MongoDB
+            if (this::queue.isInitialized) dropped.addAndGet(queue.clear().toLong())
             val lost = dropped.get()
             if (lost > 0) {
                 statusLogger.error("MongoDbAppender {} dropped {} log events in total", name, lost)
             }
-        } catch (ie: InterruptedException) {
+        } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             statusLogger.error("MongoDbAppender {} interrupted while stopping; pending events may be lost", name)
         } catch (t: Throwable) {
             statusLogger.error("MongoDbAppender {} failed to stop cleanly", name, t)
         } finally {
-            if (this::scope.isInitialized) scope.cancel()
+            if (this::indexBuilders.isInitialized) indexBuilders.shutdownNow()
+            // Also unblocks a worker still stuck in a socket read: interrupts don't reach blocking socket I/O
             try {
                 if (this::client.isInitialized) client.close()
             } catch (_: Throwable) {
@@ -215,19 +213,22 @@ public class MongoDbAppender internal constructor(
     }
 
     /** Once per collection: create it if needed, then build its indexes in the background. */
-    private suspend fun prepareCollection(name: String) {
+    private fun prepareCollection(name: String) {
         if (!preparedCollections.add(name)) return
         // Created here, before its indexes and its first insert, so those two never race to create it implicitly
         try {
             database.createCollectionIfMissing(name)
-        } catch (ce: CancellationException) {
-            throw ce
         } catch (t: Throwable) {
+            if (aborting || t.isInterruption()) throw InterruptedException("stop() gave up waiting")
             statusLogger.warn("MongoDbAppender {} could not create collection {} (continuing)", this.name, name, t)
         }
         // Not awaited: indexing an existing large collection (e.g. the current month's, on first upgrade) can take
         // minutes, and the worker must keep draining the queue meanwhile. On a new collection it is instant.
-        scope.launch { buildIndexes(name) }
+        try {
+            indexBuilders.execute { buildIndexes(name) }
+        } catch (_: RejectedExecutionException) {
+            // stop() has shut the builders down
+        }
     }
 
     /**
@@ -236,7 +237,7 @@ public class MongoDbAppender internal constructor(
      * period, or the next restart. The wait between attempts doubles from 1 s up to 1 min, so a long outage
      * costs one attempt a minute; inserts are retried separately, by [flushBatchResilient].
      */
-    private suspend fun buildIndexes(collection: String) {
+    private fun buildIndexes(collection: String) {
         var attempts = 0
         var waitMs = INDEX_RETRY_FIRST_WAIT_MS
         while (true) {
@@ -249,9 +250,8 @@ public class MongoDbAppender internal constructor(
                     )
                 }
                 return
-            } catch (ce: CancellationException) {
-                throw ce
             } catch (t: Throwable) {
+                if (t.isInterruption() || isStopping || isStopped) return // the appender is stopping
                 if (!t.isTransient()) {
                     // Missing permissions, an invalid indexedFields entry, ...: another attempt would fail the same way
                     statusLogger.warn("MongoDbAppender {} could not create indexes on {}", name, collection, t)
@@ -264,62 +264,45 @@ public class MongoDbAppender internal constructor(
                         name, collection, t
                     )
                 }
-                delay(waitMs.milliseconds)
+                try {
+                    Thread.sleep(Duration.ofMillis(waitMs))
+                } catch (_: InterruptedException) {
+                    return
+                }
                 waitMs = (waitMs * 2).coerceAtMost(INDEX_RETRY_MAX_WAIT_MS)
             }
         }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun runWorker() {
-        // Ready the current period's collection before the first event needs it
-        prepareCollection(RollingInterval.getCollectionName(baseCollectionName, rollingInterval, timeZone))
-
+    /**
+     * The worker thread: takes events off the queue in batches and writes a batch when it holds [batchSize]
+     * events or [flushIntervalMs] has passed. Once stop() closes the queue, it writes what's left and ends.
+     */
+    private fun runWorker() {
         val batch = ArrayList<LogEntry>(batchSize)
-
-        val flushIntervalNs = flushIntervalMs * 1_000_000L
-        var nextFlushDeadline = System.nanoTime() + flushIntervalNs
-
-        var closed = false
         try {
-            while (!closed) {
-                try {
-                    val now = System.nanoTime()
-                    val waitMs = ((nextFlushDeadline - now) / 1_000_000L).coerceAtLeast(0L)
+            // Ready the current period's collection before the first event needs it
+            prepareCollection(RollingInterval.getCollectionName(baseCollectionName, rollingInterval, timeZone))
 
-                    // select, unlike withTimeoutOrNull around receive, never loses an entry that arrives as the
-                    // timeout fires
-                    val result = select<ChannelResult<LogEntry>?> {
-                        channel.onReceiveCatching { it }
-                        onTimeout(waitMs.milliseconds) { null }
-                    }
-
-                    if (result != null) {
-                        if (result.isClosed) closed = true
-                        else batch.add(result.getOrThrow())
-                    }
-
-                    val now2 = System.nanoTime()
-                    // On close, flush whatever is left instead of waiting for the next deadline
-                    val shouldFlush = closed || batch.size >= batchSize || now2 >= nextFlushDeadline
-                    if (shouldFlush) {
-                        if (batch.isNotEmpty()) writeBatch(batch)
-                        nextFlushDeadline = now2 + flushIntervalNs
-                    }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    statusLogger.error("MongoDbAppender {} worker error (continuing)", name, t)
+            val flushIntervalNs = TimeUnit.MILLISECONDS.toNanos(flushIntervalMs)
+            var nextFlushDeadline = System.nanoTime() + flushIntervalNs
+            while (true) {
+                queue.drainTo(batch, batchSize - batch.size, nextFlushDeadline - System.nanoTime())
+                val drained = queue.isDrained
+                val now = System.nanoTime()
+                // Once stopping, write whatever is left instead of waiting for the next deadline
+                if (drained || batch.size >= batchSize || now - nextFlushDeadline >= 0) {
+                    if (batch.isNotEmpty()) writeBatch(batch)
+                    nextFlushDeadline = now + flushIntervalNs
                 }
+                if (drained && batch.isEmpty()) return
             }
-
-            if (batch.isNotEmpty()) writeBatch(batch)
-        } catch (ce: CancellationException) {
-            // stop() timed out: events still in hand never reached Mongo (writeBatch counts its own)
+        } catch (_: InterruptedException) {
+            // stop() gave up waiting: the events in hand never reached MongoDB (writeBatch counts its own)
             dropped.addAndGet(batch.size.toLong())
-            throw ce
         } catch (t: Throwable) {
-            statusLogger.error("MongoDbAppender {} final flush failed", name, t)
+            dropped.addAndGet(batch.size.toLong())
+            statusLogger.error("MongoDbAppender {} worker failed; dropping {} events", name, batch.size, t)
         }
     }
 
@@ -328,20 +311,20 @@ public class MongoDbAppender internal constructor(
      * utcTimestamp in [timeZone]), not the period current at write time: a batch written just after
      * midnight, or after an outage, holds events from earlier periods.
      */
-    private suspend fun writeBatch(batch: ArrayList<LogEntry>) {
+    private fun writeBatch(batch: ArrayList<LogEntry>) {
         var unwritten = batch.size
         try {
             val byCollection = LinkedHashMap<String, MutableList<LogEntry>>()
             for (entry in batch) byCollection.getOrPut(collectionNameFor(entry)) { ArrayList() }.add(entry)
             for ((collection, entries) in byCollection) {
                 prepareCollection(collection)
-                flushBatchResilient(database.getCollection<LogEntry>(collection), entries)
+                flushBatchResilient(database.getCollection(collection, BsonDocument::class.java), entries)
                 unwritten -= entries.size
             }
-        } catch (ce: CancellationException) {
-            // stop() timed out: the collections not yet written to never got their events
+        } catch (e: InterruptedException) {
+            // stop() gave up waiting: the collections not yet written to never got their events
             dropped.addAndGet(unwritten.toLong())
-            throw ce
+            throw e
         } catch (t: Throwable) {
             dropped.addAndGet(unwritten.toLong())
             statusLogger.error("MongoDbAppender {} could not write {} events; dropping them", name, unwritten, t)
@@ -372,17 +355,17 @@ public class MongoDbAppender internal constructor(
      * same way on every attempt, so the batch is dropped at once.
      * Re-sending is safe: entries carry their own _id, so a document an earlier attempt already stored
      * comes back as a duplicate-key error and counts as written.
+     * Throws InterruptedException when stop() gives up waiting; the caller counts the batch as dropped.
      */
-    internal suspend fun flushBatchResilient(col: MongoCollection<LogEntry>, batch: List<LogEntry>) {
+    internal fun flushBatchResilient(col: MongoCollection<BsonDocument>, batch: List<LogEntry>) {
         if (batch.isEmpty()) return
+        val documents = batch.map { it.toDocument() }
         var attempt = 0
         var delayMs = 100L
         while (true) {
             try {
-                col.insertMany(batch, InsertManyOptions().ordered(false))
+                col.insertMany(documents, InsertManyOptions().ordered(false))
                 return
-            } catch (ce: CancellationException) {
-                throw ce
             } catch (e: MongoBulkWriteException) {
                 // The server answered for every document: those without a write error are stored, and a
                 // per-document error (validation, size, ...) would fail the same way on every retry
@@ -403,6 +386,7 @@ public class MongoDbAppender internal constructor(
                 }
                 return
             } catch (t: Throwable) {
+                if (aborting || t.isInterruption()) throw InterruptedException("stop() gave up waiting")
                 attempt++
                 val transient = t.isTransient()
                 if (!transient || attempt >= 5) {
@@ -415,7 +399,7 @@ public class MongoDbAppender internal constructor(
                 val jitter = (delayMs * 0.2 * Random.nextDouble()).toLong()
                 val sleep = (delayMs + jitter).coerceAtMost(5_000L)
                 statusLogger.warn("MongoDbAppender {} insert retry #{} in {} ms: {}", name, attempt, sleep, t.message)
-                delay(sleep.milliseconds)
+                Thread.sleep(Duration.ofMillis(sleep))
                 delayMs = (delayMs * 2).coerceAtMost(5_000L)
             }
         }
@@ -452,6 +436,12 @@ public class MongoDbAppender internal constructor(
 
         else -> false
     }
+
+    /**
+     * stop() interrupting this thread, wherever the interrupt landed: in a wait (InterruptedException) or in
+     * the driver, which reports it as MongoInterruptedException.
+     */
+    private fun Throwable.isInterruption(): Boolean = this is InterruptedException || this is MongoInterruptedException
 
     /**
      * Log4j injects only the attributes present in the configuration and leaves the other fields alone,

@@ -19,7 +19,9 @@ db.app_logs_202610.find({ "properties.args.customer.name": "alice" })
 - Log4j 2 (`log4j-core`, provided by your application; built against 2.26.1)
 - MongoDB (tested against MongoDB 8)
 
-The MongoDB Kotlin driver, kotlinx-coroutines and kotlin-metadata-jvm come in as dependencies.
+The MongoDB Java driver (`mongodb-driver-sync`) and kotlin-metadata-jvm come in as dependencies. If your
+application uses MongoDB too, for example through Spring Data, Spring Boot's dependency management keeps
+every MongoDB driver jar at one version.
 
 ## Installation
 
@@ -272,7 +274,8 @@ db.app_logs_202610.find({ "contextMap.requestId": "7f3c2a" })
 
 - **On the logging thread**, the event is converted to a document and put in a bounded in-memory
   queue. Nothing waits on MongoDB.
-- **A background worker** writes batches when `batchSize` is reached or `flushIntervalMs` passes.
+- **One background thread**, `MongoDbAppender-<name>`, writes batches when `batchSize` is reached or
+  `flushIntervalMs` passes.
 - **When the queue is full**, the oldest events are dropped.
 - **Network errors, MongoDB being unreachable and replica-set elections** are retried up to 5 times
   with increasing delays. Each event carries its own `_id`, so a retried batch never stores
@@ -295,7 +298,8 @@ total number of events lost so far.
 
 ## Performance
 
-The appender does its MongoDB work on a background thread. What remains on your logging thread is
+The appender does its MongoDB work on one background thread; with the MongoDB driver's own monitoring
+threads, it adds about six threads to your application. What remains on your logging thread is
 converting the event to a document, measured at about 0.8 µs per call for a small object.
 
 Caller location is the expensive part of logging. With `includeLocation="true"`, Log4j walks the call

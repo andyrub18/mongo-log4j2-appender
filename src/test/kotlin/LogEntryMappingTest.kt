@@ -1,6 +1,5 @@
 package io.github.andyrub18
 
-import com.mongodb.MongoClientSettings
 import io.github.andyrub18.helpers.BsonMapping
 import io.github.andyrub18.helpers.MAX_NESTING_DEPTH
 import io.github.andyrub18.mongo.LogEntry
@@ -14,9 +13,7 @@ import org.apache.logging.log4j.message.StringMapMessage
 import org.apache.logging.log4j.message.StructuredDataMessage
 import org.apache.logging.log4j.util.SortedArrayStringMap
 import org.bson.BsonArray
-import org.bson.BsonDocumentWriter
 import org.bson.BsonType
-import org.bson.codecs.EncoderContext
 import org.bson.BsonBoolean
 import org.bson.BsonDateTime
 import org.bson.BsonDocument
@@ -546,18 +543,5 @@ class LogEntryMappingTest {
             ),
             LogEntry.fromLogEvent(logEvent("plain text")).toDocument().keys.toList()
         )
-    }
-
-    @Test
-    fun `toDocument writes exactly what the driver's data class codec writes`() {
-        val codec = MongoClientSettings.getDefaultCodecRegistry().get(LogEntry::class.java)
-
-        for (entry in listOf(fullEntry(), LogEntry.fromLogEvent(logEvent("plain text")))) {
-            val written = BsonDocument()
-            codec.encode(BsonDocumentWriter(written), entry, EncoderContext.builder().build())
-
-            assertEquals(written, entry.toDocument())
-            assertEquals(written.keys.toList(), entry.toDocument().keys.toList())
-        }
     }
 }

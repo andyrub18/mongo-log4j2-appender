@@ -26,10 +26,9 @@ dependencies {
     // Optional: its values are stored when the application has the library, which then provides it
     compileOnly("org.jetbrains.kotlinx:kotlinx-datetime:0.8.0")
 
-    // MongoDB Kotlin coroutine driver
+    // MongoDB synchronous driver: one worker thread writes everything (see CONTRIBUTING, "How an event travels")
     implementation(platform("org.mongodb:mongodb-driver-bom:5.13.0"))
-    implementation("org.mongodb:mongodb-driver-kotlin-coroutine")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+    implementation("org.mongodb:mongodb-driver-sync")
     // Reads Kotlin classes' own description (@Metadata) to find their properties; same version as the Kotlin plugin
     implementation(kotlin("metadata-jvm"))
 

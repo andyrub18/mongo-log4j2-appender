@@ -3,47 +3,35 @@ package io.github.andyrub18
 import com.mongodb.MongoCommandException
 import com.mongodb.MongoSocketReadException
 import com.mongodb.ServerAddress
-import com.mongodb.kotlin.client.coroutine.MongoCollection
+import com.mongodb.client.MongoCollection
 import io.github.andyrub18.mongo.LogEntry
-import kotlinx.coroutines.runBlocking
 import org.apache.logging.log4j.Level
 import org.bson.BsonDocument
 import org.bson.BsonDouble
 import org.bson.BsonInt32
 import org.bson.BsonString
 import org.junit.jupiter.api.Test
-import org.reactivestreams.Publisher
-import org.reactivestreams.Subscription
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import com.mongodb.reactivestreams.client.MongoCollection as ReactiveMongoCollection
 
 /** Retry decisions, checked against a fake collection whose inserts always fail with a given error. */
 class RetryPolicyTest {
 
-    /** Wraps a proxy of the driver's reactive collection, so the real Kotlin driver code path is used. */
+    /** A proxy of the driver's collection whose inserts always throw [error]; other methods aren't expected. */
     private class FailingCollection(error: Throwable) {
         val inserts = AtomicInteger()
 
         @Suppress("UNCHECKED_CAST")
-        val collection = MongoCollection(
-            Proxy.newProxyInstance(
-                javaClass.classLoader, arrayOf(ReactiveMongoCollection::class.java)
-            ) { _, method, _ ->
-                if (method.name != "insertMany") throw UnsupportedOperationException(method.name)
-                inserts.incrementAndGet()
-                Publisher<Any> { subscriber ->
-                    subscriber.onSubscribe(object : Subscription {
-                        override fun request(n: Long) {}
-                        override fun cancel() {}
-                    })
-                    subscriber.onError(error)
-                }
-            } as ReactiveMongoCollection<LogEntry>
-        )
+        val collection = Proxy.newProxyInstance(
+            javaClass.classLoader, arrayOf(MongoCollection::class.java)
+        ) { _, method, _ ->
+            if (method.name != "insertMany") throw UnsupportedOperationException(method.name)
+            inserts.incrementAndGet()
+            throw error
+        } as MongoCollection<BsonDocument>
     }
 
     private val batch = List(3) { LogEntry.fromLogEvent(logEvent("event $it")) }
@@ -67,7 +55,7 @@ class RetryPolicyTest {
         // What w:2 against a standalone server returns
         val fake = FailingCollection(commandError(2, "BadValue", "cannot use 'w' > 1 when a host is not replicated"))
 
-        runBlocking { appender.flushBatchResilient(fake.collection, batch) }
+        appender.flushBatchResilient(fake.collection, batch)
 
         assertEquals(1, fake.inserts.get())
         assertEquals(3, appender.droppedEventCount)
@@ -77,7 +65,7 @@ class RetryPolicyTest {
     fun `a network error is retried until the attempts run out`() {
         val fake = FailingCollection(MongoSocketReadException("connection reset", ServerAddress()))
 
-        runBlocking { appender.flushBatchResilient(fake.collection, batch) }
+        appender.flushBatchResilient(fake.collection, batch)
 
         assertEquals(5, fake.inserts.get())
         assertEquals(3, appender.droppedEventCount)
@@ -88,7 +76,7 @@ class RetryPolicyTest {
         val badValue = commandError(2, "BadValue", "cannot use 'w' > 1 when a host is not replicated")
 
         val captured = captureStatus {
-            runBlocking { appender.flushBatchResilient(FailingCollection(badValue).collection, batch) }
+            appender.flushBatchResilient(FailingCollection(badValue).collection, batch)
         }
 
         val report = captured.single { it.message.formattedMessage.startsWith("MongoDbAppender retry ") }
@@ -103,7 +91,7 @@ class RetryPolicyTest {
             .apply { addLabel("RetryableWriteError") }
         val fake = FailingCollection(error)
 
-        runBlocking { appender.flushBatchResilient(fake.collection, batch) }
+        appender.flushBatchResilient(fake.collection, batch)
 
         assertEquals(5, fake.inserts.get())
     }

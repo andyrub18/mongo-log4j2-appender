@@ -3,14 +3,12 @@ package io.github.andyrub18
 import com.mongodb.client.model.CreateCollectionOptions
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.ValidationOptions
-import com.mongodb.kotlin.client.coroutine.MongoClient
-import com.mongodb.kotlin.client.coroutine.MongoDatabase
+import com.mongodb.client.MongoClients
+import com.mongodb.client.MongoDatabase
 import io.github.andyrub18.mongo.LogEntry
 import io.github.andyrub18.mongo.RollingInterval
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.runBlocking
 import org.apache.logging.log4j.Level
+import org.bson.BsonDocument
 import org.bson.Document
 import org.junit.jupiter.api.Test
 import org.testcontainers.junit.jupiter.Container
@@ -139,14 +137,14 @@ class MongoDbAppenderContainerTest {
         val entries = List(20) { LogEntry.fromLogEvent(logEvent("event $it")) }
 
         withDatabase { db ->
-            val col = db.getCollection<LogEntry>(collection)
+            val col = db.getCollection(collection, BsonDocument::class.java)
             appender.flushBatchResilient(col, entries)
             // What a retry does after a network error hid the first attempt's success
             appender.flushBatchResilient(col, entries)
         }
 
         val storedIds = withDatabase { db ->
-            db.getCollection<Document>(collection).find().toList().map { it.getObjectId("_id") }
+            db.getCollection(collection).find().toList().map { it.getObjectId("_id") }
         }
         assertEquals(entries.map { it.id }.sorted(), storedIds.sorted())
         assertEquals(0, appender.droppedEventCount)
@@ -192,7 +190,7 @@ class MongoDbAppenderContainerTest {
 
         val counts = withDatabase { db ->
             listOf("${collection}_20261001", "${collection}_20261002")
-                .associateWith { db.getCollection<Document>(it).countDocuments() }
+                .associateWith { db.getCollection(it).countDocuments() }
         }
         assertEquals(mapOf("${collection}_20261001" to 1L, "${collection}_20261002" to 1L), counts)
         assertEquals(2, countLogs(collection))
@@ -217,7 +215,7 @@ class MongoDbAppenderContainerTest {
         val stored = withDatabase { db ->
             db.listCollectionNames().toList()
                 .filter { it.startsWith("${collection}_") }
-                .flatMap { db.getCollection<Document>(it).find().toList() }
+                .flatMap { db.getCollection(it).find().toList() }
                 .map { it.getString("loggerName") }
         }
         assertEquals(setOf("org.mongodb.driver.cluster", "com.example.orders"), stored.toSet())
@@ -240,7 +238,7 @@ class MongoDbAppenderContainerTest {
 
         val (found, placedOnOct2) = withDatabase { db ->
             val name = db.listCollectionNames().toList().first { it.startsWith("${collection}_") }
-            val logs = db.getCollection<Document>(name)
+            val logs = db.getCollection(name)
             logs.find(Filters.eq("properties.args.customer.name", "alice")).toList() to
                     // A date-range query on a java.time.Instant field: only works if it was stored as a BSON date
                     logs.find(Filters.gte("properties.args.placedAt", Date.from(Instant.parse("2026-10-02T00:00:00Z"))))
@@ -275,7 +273,7 @@ class MongoDbAppenderContainerTest {
 
         val paidByAlice = withDatabase { db ->
             val name = db.listCollectionNames().toList().first { it.startsWith("${collection}_") }
-            db.getCollection<Document>(name)
+            db.getCollection(name)
                 .find(
                     Filters.and(
                         Filters.eq("properties.args.customer.name", "alice"),
@@ -342,13 +340,11 @@ class MongoDbAppenderContainerTest {
                 val deadline = System.nanoTime() + 20_000_000_000L
                 var keys: Set<Document>
                 do {
-                    keys = runBlocking {
-                        MongoClient.create(url).use { client ->
-                            runCatching {
-                                client.getDatabase(DATABASE).getCollection<Document>(name).listIndexes().toList()
-                                    .map { it.get("key", Document::class.java) }.toSet()
-                            }.getOrDefault(emptySet())
-                        }
+                    keys = MongoClients.create(url).use { client ->
+                        runCatching {
+                            client.getDatabase(DATABASE).getCollection(name).listIndexes().toList()
+                                .map { it.get("key", Document::class.java) }.toSet()
+                        }.getOrDefault(emptySet())
                     }
                     if (Document("utcTimestamp", -1) in keys) break
                     Thread.sleep(250)
@@ -384,7 +380,7 @@ class MongoDbAppenderContainerTest {
             var keys: Set<Document>
             do {
                 keys = withDatabase { db ->
-                    db.getCollection<Document>(name).listIndexes().toList()
+                    db.getCollection(name).listIndexes().toList()
                         .map { it.get("key", Document::class.java) }.toSet()
                 }
                 if (keys == expected) break
@@ -398,19 +394,18 @@ class MongoDbAppenderContainerTest {
 
     private fun uniqueCollection(prefix: String) = "${prefix}_${System.nanoTime()}"
 
-    private fun <T> withDatabase(block: suspend (MongoDatabase) -> T): T = runBlocking {
-        MongoClient.create(mongo.connectionString).use { client -> block(client.getDatabase(DATABASE)) }
-    }
+    private fun <T> withDatabase(block: (MongoDatabase) -> T): T =
+        MongoClients.create(mongo.connectionString).use { client -> block(client.getDatabase(DATABASE)) }
 
     /** Sums every rolled collection (name_yyyyMMdd...) so a test crossing midnight still counts correctly. */
     private fun countLogs(collection: String): Long = withDatabase { db ->
         db.listCollectionNames().toList()
             .filter { it.startsWith("${collection}_") }
-            .sumOf { db.getCollection<Document>(it).countDocuments() }
+            .sumOf { db.getCollection(it).countDocuments() }
     }
 
     private fun firstLog(collection: String): Document = withDatabase { db ->
         val name = db.listCollectionNames().toList().first { it.startsWith("${collection}_") }
-        db.getCollection<Document>(name).find().first()
+        assertNotNull(db.getCollection(name).find().first())
     }
 }
