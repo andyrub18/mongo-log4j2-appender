@@ -11,9 +11,10 @@ import io.github.andyrub18.mongo.SERIALIZE_OBJECTS
 import io.github.andyrub18.mongo.SHUTDOWN_TIMEOUT_MS
 import io.github.andyrub18.mongo.TIME_ZONE
 import io.github.andyrub18.mongo.WRITE_CONCERN
-import kotlinx.datetime.TimeZone
 import org.apache.logging.log4j.Level
 import org.junit.jupiter.api.Test
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -45,7 +46,7 @@ class MongoDbAppenderTest {
             assertEquals(MAX_QUEUE_SIZE, appender.maxQueueSize)
             assertEquals(WRITE_CONCERN, appender.writeConcernStr)
             assertEquals(SHUTDOWN_TIMEOUT_MS, appender.shutdownTimeoutMs)
-            assertEquals(TimeZone.of(TIME_ZONE), appender.timeZone)
+            assertEquals(ZoneId.of(TIME_ZONE), appender.timeZone)
             assertEquals(SERIALIZE_OBJECTS, appender.serializeObjects)
             assertEquals(emptyList(), appender.excludeFields)
             assertEquals(INCLUDE_LOCATION, appender.includeLocation)
@@ -86,7 +87,7 @@ class MongoDbAppenderTest {
             assertEquals(1000, appender.maxQueueSize)
             assertEquals("MAJORITY", appender.writeConcernStr)
             assertEquals(1500L, appender.shutdownTimeoutMs)
-            assertEquals(TimeZone.of("America/Port-au-Prince"), appender.timeZone)
+            assertEquals(ZoneId.of("America/Port-au-Prince"), appender.timeZone)
             assertEquals(false, appender.serializeObjects)
             assertEquals(listOf("password", "*token"), appender.excludeFields)
             assertEquals(true, appender.includeLocation)
@@ -104,7 +105,7 @@ class MongoDbAppenderTest {
             )
         )
         try {
-            assertEquals(TimeZone.UTC, assertNotNull(ctx.mongoAppender()).timeZone)
+            assertEquals(ZoneOffset.UTC, assertNotNull(ctx.mongoAppender()).timeZone)
         } finally {
             ctx.stop()
         }

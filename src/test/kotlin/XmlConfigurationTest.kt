@@ -1,7 +1,7 @@
 package io.github.andyrub18
 
-import kotlinx.datetime.TimeZone
 import org.junit.jupiter.api.Test
+import java.time.ZoneId
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
@@ -32,7 +32,7 @@ class XmlConfigurationTest {
             """
         )
         try {
-            val haiti = TimeZone.of("America/Port-au-Prince")
+            val haiti = ZoneId.of("America/Port-au-Prince")
             assertEquals(haiti, assertNotNull(ctx.mongoAppender("literal")).timeZone)
             assertEquals(haiti, assertNotNull(ctx.mongoAppender("substituted")).timeZone)
         } finally {

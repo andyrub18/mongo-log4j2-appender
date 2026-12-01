@@ -19,7 +19,7 @@ db.app_logs_202610.find({ "properties.args.customer.name": "alice" })
 - Log4j 2 (`log4j-core`, provided by your application; built against 2.26.1)
 - MongoDB (tested against MongoDB 8)
 
-The MongoDB Kotlin driver, kotlinx-coroutines, kotlinx-datetime and kotlin-metadata-jvm come in as dependencies.
+The MongoDB Kotlin driver, kotlinx-coroutines and kotlin-metadata-jvm come in as dependencies.
 
 ## Installation
 
@@ -200,6 +200,10 @@ only when one was logged, and `source` only with `includeLocation="true"`.
 | Other JDK classes (`URL`, `Locale`, `ZoneId`, `InetSocketAddress`, `Thread`, ...) | their `toString()`; their getters are never called |
 | Kotlin classes | a sub-document of their public properties |
 | Java classes | a sub-document of their public getters (`getName()` → `name`, `isPaid()` → `paid`) and public fields; for a record, its components |
+
+kotlinx-datetime values (`LocalDateTime`, `LocalDate`, `LocalTime`, `DatePeriod`, `DateTimePeriod`,
+`TimeZone`) are recognized when your application uses kotlinx-datetime. The appender doesn't bring the
+library itself.
 
 With `serializeObjects="false"`, Kotlin and Java objects are stored as their `toString()` instead.
 Properties that are `null`, or whose getter throws, are left out.

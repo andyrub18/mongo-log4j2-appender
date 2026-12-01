@@ -10,7 +10,6 @@ import io.github.andyrub18.mongo.RollingInterval
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import kotlinx.datetime.TimeZone
 import org.apache.logging.log4j.Level
 import org.bson.Document
 import org.junit.jupiter.api.Test
@@ -18,6 +17,7 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.mongodb.MongoDBContainer
 import java.time.Instant
+import java.time.ZoneId
 import java.util.Date
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -156,7 +156,7 @@ class MongoDbAppenderContainerTest {
     fun `rolled collections are named in the configured time zone`() {
         val collection = uniqueCollection("zoned")
         // UTC+9 without daylight saving: with hourly rolling its names never match UTC's
-        val tokyo = TimeZone.of("Asia/Tokyo")
+        val tokyo = ZoneId.of("Asia/Tokyo")
         val before = RollingInterval.getCollectionName(collection, RollingInterval.Hour, tokyo)
         val ctx = startLoggerContext(
             mongoConfiguration(attributes(collection) + mapOf("rollingInterval" to "Hour", "timeZone" to "Asia/Tokyo"))

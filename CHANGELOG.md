@@ -15,6 +15,9 @@ they are listed under **Changed**.
   still arrives through the MongoDB Kotlin driver until that dependency is replaced too.
 - A Kotlin class that isn't public, such as a `private` class, is stored by its properties, as a
   package-private Java class already was. `kotlin-reflect` refused to read it, so it was stored as `{}`.
+- `kotlinx-datetime` (0.7 MB) is no longer a dependency. Collection names and time zones use `java.time`,
+  with the same results. kotlinx-datetime values are still stored as before when your application uses
+  the library.
 
 ## [0.3.0] - 2026-11-30
 

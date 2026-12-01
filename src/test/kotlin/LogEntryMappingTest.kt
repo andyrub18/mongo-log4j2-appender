@@ -470,4 +470,32 @@ class LogEntryMappingTest {
             storedArgs(KotlinWithValue(Money(250), null))[0]
         )
     }
+
+    // kotlinx-datetime values, for applications that use the library
+
+    @Test
+    fun `kotlinx-datetime values are stored like their java_time counterparts`() {
+        val args = storedArgs(
+            kotlinx.datetime.LocalDateTime(2026, 10, 2, 14, 30),
+            kotlinx.datetime.LocalDate(2026, 10, 2),
+            kotlinx.datetime.LocalTime(14, 30),
+            kotlinx.datetime.DatePeriod(years = 1, months = 2, days = 3),
+            kotlinx.datetime.DateTimePeriod(hours = 4, minutes = 5),
+            kotlinx.datetime.TimeZone.of("America/Port-au-Prince"),
+        )
+
+        assertEquals(BsonDateTime(Instant.parse("2026-10-02T14:30:00Z").toEpochMilli()), args[0])
+        assertEquals(BsonString("2026-10-02"), args[1])
+        assertEquals(BsonString("14:30"), args[2])
+        assertEquals(
+            BsonDocument("years", BsonInt32(1)).append("months", BsonInt32(2)).append("days", BsonInt32(3)),
+            args[3]
+        )
+        val periodFields = listOf("years", "months", "days", "hours", "minutes", "seconds", "nanoseconds")
+        assertEquals(
+            periodFields.zip(listOf(0, 0, 0, 4, 5, 0, 0)),
+            args[4].asDocument().map { (k, v) -> k to v.asInt32().value }
+        )
+        assertEquals(BsonString("America/Port-au-Prince"), args[5])
+    }
 }
