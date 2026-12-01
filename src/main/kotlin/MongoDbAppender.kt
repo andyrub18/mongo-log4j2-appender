@@ -21,6 +21,7 @@ import com.mongodb.client.model.InsertManyOptions
 import com.mongodb.spi.dns.DnsClient
 import io.github.andyrub18.helpers.BsonMapping
 import io.github.andyrub18.helpers.DropOldestQueue
+import io.github.andyrub18.helpers.ThrottledReport
 import io.github.andyrub18.helpers.createCollectionIfMissing
 import io.github.andyrub18.helpers.ensureLogIndexes
 import io.github.andyrub18.mongo.BATCH_SIZE
@@ -61,6 +62,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.LongAdder
 import kotlin.math.max
 import kotlin.random.Random
 import org.apache.logging.log4j.core.util.Builder as Log4jBuilder
@@ -99,6 +101,18 @@ public class MongoDbAppender internal constructor(
     private var aborting = false
 
     private val dropped = AtomicLong(0)
+
+    // Evicted by queue overflow, also counted in dropped. The worker reports it while it happens, through
+    // overflowReport, so the logging threads only count. A LongAdder: in overload every append() evicts, and
+    // its striped cells keep those threads from contending on one more counter.
+    private val evicted = LongAdder()
+    private val overflowReport = ThrottledReport(OVERFLOW_REPORT_INTERVAL) { count ->
+        statusLogger.error(
+            "MongoDbAppender {} dropped {} events, oldest first, because its queue was full (maxQueueSize {}): " +
+                "events arrive faster than they are written. Reported at most once a minute",
+            name, count, maxQueueSize
+        )
+    }
     private val notRunningReported = AtomicBoolean(false)
     private val preparedCollections = HashSet<String>() // touched only by the worker
     private val mapping = BsonMapping(serializeObjects, excludeFields)
@@ -127,7 +141,10 @@ public class MongoDbAppender internal constructor(
                 Thread.ofPlatform().daemon().name("MongoDbAppender-$name-indexes-", 0).factory()
             )
             // Evicted on overflow: never reaches MongoDB
-            queue = DropOldestQueue(maxQueueSize) { dropped.incrementAndGet() }
+            queue = DropOldestQueue(maxQueueSize) {
+                evicted.increment()
+                dropped.incrementAndGet()
+            }
             // One thread writes everything, so batches go out in order and the worker's state needs no locks.
             // A daemon, so it never keeps the JVM alive on its own.
             worker = Thread.ofPlatform().daemon().name("MongoDbAppender-$name").start { runWorker() }
@@ -290,6 +307,7 @@ public class MongoDbAppender internal constructor(
                 queue.drainTo(batch, batchSize - batch.size, nextFlushDeadline - System.nanoTime())
                 val drained = queue.isDrained
                 val now = System.nanoTime()
+                overflowReport.update(evicted.sum(), now)
                 // Once stopping, write whatever is left instead of waiting for the next deadline
                 if (drained || batch.size >= batchSize || now - nextFlushDeadline >= 0) {
                     if (batch.isNotEmpty()) writeBatch(batch)
@@ -303,6 +321,9 @@ public class MongoDbAppender internal constructor(
         } catch (t: Throwable) {
             dropped.addAndGet(batch.size.toLong())
             statusLogger.error("MongoDbAppender {} worker failed; dropping {} events", name, batch.size, t)
+        } finally {
+            // Overflow since the last report, so stop()'s total that follows is explained
+            overflowReport.flush(evicted.sum(), System.nanoTime())
         }
     }
 
@@ -631,6 +652,9 @@ public class MongoDbAppender internal constructor(
             "UNACKNOWLEDGED", "W0" -> WriteConcern.UNACKNOWLEDGED
             else -> null
         }
+
+        // How often ongoing queue overflow is reported: often enough to notice, without flooding the status log
+        private val OVERFLOW_REPORT_INTERVAL = Duration.ofMinutes(1)
 
         // The wait between attempts to build a collection's indexes while MongoDB is unreachable: doubles up to the max
         private const val INDEX_RETRY_FIRST_WAIT_MS = 1_000L

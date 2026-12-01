@@ -27,6 +27,14 @@ they are listed under **Changed**.
   5 µs instead of 8.7 µs, p99 stays near 20 µs, p99.9 drops from 183 to 44 µs, and about 50% more events
   reach MongoDB.
 
+### Fixed
+
+- Queue overflow is reported at `ERROR` as soon as it starts, then at most once a minute while it
+  continues, with the number of events dropped since the previous report. It used to be only counted, and
+  reported within the total at shutdown, so an application could lose events for hours without a word,
+  although the README promised lost events are reported at `ERROR`. The README's new **High volume**
+  section explains when events are dropped, how to find out and how to avoid it.
+
 ## [0.3.0] - 2026-11-30
 
 ### Upgrading from 0.2.0
